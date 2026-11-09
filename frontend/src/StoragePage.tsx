@@ -3,36 +3,31 @@ import {
   Alert,
   Box,
   Button,
-  Card,
   Chip,
   CircularProgress,
-  Collapse,
   Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
-  Divider,
-  List,
-  ListItemButton,
-  ListItemIcon,
-  ListItemText,
   MenuItem,
   Stack,
   Tab,
+  Table,
+  TableBody,
+  TableCell,
+  TableContainer,
+  TableHead,
+  TableRow,
   Tabs,
   TextField,
   Tooltip,
   Typography,
 } from '@mui/material'
 import {
-  AlbumRounded,
   AddRounded,
   ChevronRightRounded,
   ExpandMoreRounded,
-  FolderOpenRounded,
-  FolderRounded,
   RefreshRounded,
-  SdCardRounded,
   UploadFileRounded,
 } from '@mui/icons-material'
 import { Link } from 'react-router-dom'
@@ -47,20 +42,13 @@ import {
   type StorageRootName,
   type VirtualMachine,
 } from './api'
+import { monoFont } from './theme'
+import { Mono, PageHeader } from './ui'
 
 type UploadMethod = 'device' | 'url'
 type StorageUse = { vm: VirtualMachine; label: string }
 type StorageUses = Record<string, StorageUse[]>
 const visibleConsumers = 3
-
-function storageIcon(root: StorageRootName) {
-  return root === 'iso' ? <AlbumRounded color="primary" /> : <SdCardRounded color="secondary" />
-}
-
-function storageFileIcon(root: StorageRootName, name: string) {
-  if (root === 'iso' && /\.(?:img|qcow2)$/i.test(name)) return <SdCardRounded color="secondary" />
-  return storageIcon(root)
-}
 
 function formatSize(bytes = 0): string {
   if (bytes < 1024) return `${bytes} B`
@@ -80,8 +68,12 @@ function formatModified(value?: string): string {
   return Number.isNaN(date.getTime()) ? '' : date.toLocaleString()
 }
 
-function countEntries(entries: StorageNode[]): number {
-  return entries.reduce((total, entry) => total + 1 + countEntries(entry.children ?? []), 0)
+function countFiles(entries: StorageNode[]): number {
+  return entries.reduce((total, entry) => total + (entry.kind === 'directory' ? countFiles(entry.children ?? []) : 1), 0)
+}
+
+function sumBytes(entries: StorageNode[]): number {
+  return entries.reduce((total, entry) => total + (entry.kind === 'directory' ? sumBytes(entry.children ?? []) : entry.size_bytes ?? 0), 0)
 }
 
 function collectDirectories(entries: StorageNode[], result: StorageNode[] = []): StorageNode[] {
@@ -116,20 +108,19 @@ function storageUsesByPath(virtualMachines: VirtualMachine[]): StorageUses {
 }
 
 function StorageConsumers({ consumers }: { consumers: StorageUse[] }) {
-  if (consumers.length === 0) return null
+  if (consumers.length === 0) return <Box component="span" sx={{ color: 'text.secondary' }}>—</Box>
   const shown = consumers.slice(0, visibleConsumers)
   const remaining = consumers.slice(visibleConsumers)
   return (
-    <Stack direction="row" spacing={0.5} sx={{ ml: 2, alignItems: 'center', flexShrink: 0 }}>
-      <Typography variant="caption" color="text.secondary">Used by</Typography>
+    <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center' }}>
       {shown.map((consumer) => (
         <Tooltip key={`${consumer.vm.id}-${consumer.label}`} title={consumer.label}>
-          <Chip component={Link} to={`/compute/virtual-machines/${consumer.vm.id}/settings`} clickable size="small" label={consumer.vm.name} />
+          <Chip component={Link} to={`/compute/virtual-machines/${consumer.vm.id}/settings`} clickable label={consumer.vm.name} sx={{ fontFamily: monoFont, fontSize: 11 }} />
         </Tooltip>
       ))}
       {remaining.length > 0 && (
         <Tooltip title={remaining.map((consumer) => `${consumer.vm.name} · ${consumer.label}`).join('\n')}>
-          <Chip size="small" label={`+${remaining.length} more`} />
+          <Chip label={`+${remaining.length}`} />
         </Tooltip>
       )}
     </Stack>
@@ -143,101 +134,53 @@ function StorageEntry({ entry, root, depth, uses }: { entry: StorageNode; root: 
   const canCreateVM = root === 'iso' && !directory && /\.(?:iso|img|qcow2)$/i.test(entry.name)
   const createVMSearch = new URLSearchParams({ tab: 'storage', source_root: root, source_path: entry.path }).toString()
   const consumers = uses[storageUseKey(root, entry.path)] ?? []
+  const kind = directory ? 'Folder' : root === 'disk' ? 'Guest disk' : /\.iso$/i.test(entry.name) ? 'Installer ISO' : /\.(?:img|qcow2|raw)$/i.test(entry.name) ? 'Cloud image' : 'File'
 
   return (
     <>
-      <ListItemButton
-        component="div"
+      <TableRow
+        hover
         onClick={directory ? () => setOpen((value) => !value) : undefined}
         aria-expanded={directory ? open : undefined}
-        sx={{ minHeight: 44, pl: 1.5 + depth * 2, pr: 2, cursor: directory ? 'pointer' : 'default' }}
+        sx={{ cursor: directory ? 'pointer' : 'default' }}
       >
-        <Box sx={{ width: 28, display: 'grid', placeItems: 'center', color: 'text.secondary', flexShrink: 0 }}>
-          {directory && (open ? <ExpandMoreRounded fontSize="small" /> : <ChevronRightRounded fontSize="small" />)}
-        </Box>
-        <ListItemIcon sx={{ minWidth: 38 }}>
-          {directory ? (open ? <FolderOpenRounded color="warning" /> : <FolderRounded color="warning" />) : storageFileIcon(root, entry.name)}
-        </ListItemIcon>
-        <ListItemText
-          primary={entry.name}
-          secondary={directory ? `${children.length} ${children.length === 1 ? 'item' : 'items'}` : entry.path}
-          slotProps={{
-            primary: { noWrap: true, sx: { fontWeight: directory ? 650 : 500 } },
-            secondary: { noWrap: true },
-          }}
-        />
-        {!directory && (
-          <Stack direction="row" spacing={3} sx={{ ml: 2, alignItems: 'center', color: 'text.secondary', flexShrink: 0 }}>
-            <Typography variant="body2" sx={{ fontVariantNumeric: 'tabular-nums' }}>{formatSize(entry.size_bytes)}</Typography>
-            <Typography variant="body2" sx={{ display: { xs: 'none', lg: 'block' }, minWidth: 168 }}>
-              {formatModified(entry.modified_at)}
-            </Typography>
+        <TableCell sx={{ pl: `${20 + depth * 18}px`, maxWidth: 520, overflow: 'hidden', textOverflow: 'ellipsis' }} title={entry.path}>
+          <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center', minWidth: 0 }}>
+            <Box sx={{ width: 16, display: 'grid', placeItems: 'center', color: 'text.secondary', flexShrink: 0, '& svg': { fontSize: 16 } }}>
+              {directory && (open ? <ExpandMoreRounded /> : <ChevronRightRounded />)}
+            </Box>
+            {directory
+              ? <><Box component="span" sx={{ fontWeight: 500 }}>{entry.name}/</Box><Box component="span" sx={{ color: 'text.secondary', fontSize: 12 }}>{children.length} {children.length === 1 ? 'item' : 'items'}</Box></>
+              : <Mono sx={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{entry.name}</Mono>}
           </Stack>
-        )}
-        {!directory && <StorageConsumers consumers={consumers} />}
-        {canCreateVM && (
-          <Button
-            component={Link}
-            to={`/compute/virtual-machines/new?${createVMSearch}`}
-            size="small"
-            startIcon={<AddRounded />}
-            sx={{ ml: 2, flexShrink: 0 }}
-          >
-            Create VM
-          </Button>
-        )}
-      </ListItemButton>
-      {directory && (
-        <Collapse in={open} timeout="auto" unmountOnExit>
-          {children.length > 0 ? children.map((child) => (
-            <StorageEntry key={child.path} entry={child} root={root} depth={depth + 1} uses={uses} />
-          )) : (
-            <Typography variant="body2" color="text.secondary" sx={{ py: 1.5, pl: 9 + depth * 2 }}>
-              Empty directory
-            </Typography>
+        </TableCell>
+        <TableCell sx={{ color: 'text.secondary' }}>{kind}</TableCell>
+        <TableCell align="right">{directory ? '' : formatSize(entry.size_bytes)}</TableCell>
+        <TableCell sx={{ color: 'text.secondary', display: { xs: 'none', lg: 'table-cell' } }}>{directory ? '' : formatModified(entry.modified_at)}</TableCell>
+        <TableCell>{!directory && <StorageConsumers consumers={consumers} />}</TableCell>
+        <TableCell align="right" sx={{ pr: 2.5 }}>
+          {canCreateVM && (
+            <Button component={Link} to={`/compute/virtual-machines/new?${createVMSearch}`} size="small" startIcon={<AddRounded />}>
+              Create VM
+            </Button>
           )}
-        </Collapse>
-      )}
+        </TableCell>
+      </TableRow>
+      {directory && open && (children.length > 0 ? children.map((child) => (
+        <StorageEntry key={child.path} entry={child} root={root} depth={depth + 1} uses={uses} />
+      )) : (
+        <TableRow><TableCell colSpan={6} sx={{ pl: `${54 + depth * 18}px`, color: 'text.secondary' }}>Empty folder</TableCell></TableRow>
+      ))}
     </>
   )
 }
 
-function StorageTreeRoot({ root, uses }: { root: StorageRoot; uses: StorageUses }) {
-  const [open, setOpen] = useState(true)
-  const count = countEntries(root.entries)
-
-  return (
-    <>
-      <ListItemButton
-        component="div"
-        onClick={() => setOpen((value) => !value)}
-        aria-expanded={open}
-        sx={{ minHeight: 52, px: 2, bgcolor: 'action.hover' }}
-      >
-        <Box sx={{ width: 28, display: 'grid', placeItems: 'center', color: 'text.secondary', flexShrink: 0 }}>
-          {open ? <ExpandMoreRounded /> : <ChevronRightRounded />}
-        </Box>
-        <ListItemIcon sx={{ minWidth: 40 }}>{storageIcon(root.name)}</ListItemIcon>
-        <ListItemText
-          primary={`${root.name}/`}
-          secondary={`${count} ${count === 1 ? 'entry' : 'entries'}`}
-          slotProps={{ primary: { sx: { fontWeight: 750 } } }}
-        />
-      </ListItemButton>
-      <Collapse in={open} timeout="auto" unmountOnExit>
-        {root.entries.length > 0 ? root.entries.map((entry) => (
-          <StorageEntry key={entry.path} entry={entry} root={root.name} depth={1} uses={uses} />
-        )) : (
-          <Typography color="text.secondary" sx={{ py: 3, pl: 9 }}>
-            This storage root is empty.
-          </Typography>
-        )}
-      </Collapse>
-    </>
-  )
+const rootDetails: Record<StorageRootName, { title: string; empty: string }> = {
+  iso: { title: 'ISO images', empty: 'No installer ISOs or cloud images yet. Add files to download or upload one.' },
+  disk: { title: 'Disk images', empty: 'No guest disks yet. They appear here when you create a virtual machine.' },
 }
 
-export default function StoragePage() {
+export default function StoragePage({ root: pageRoot }: { root: StorageRootName }) {
   const [roots, setRoots] = useState<StorageRoot[]>([])
   const [virtualMachines, setVirtualMachines] = useState<VirtualMachine[]>([])
   const [loading, setLoading] = useState(true)
@@ -278,7 +221,7 @@ export default function StoragePage() {
 
   const openUpload = () => {
     setMethod('device')
-    setTargetRoot('iso')
+    setTargetRoot(pageRoot)
     setTargetDirectory('')
     setFiles([])
     setSourceURL('')
@@ -319,45 +262,55 @@ export default function StoragePage() {
 
   const valid = method === 'device' ? files.length > 0 : /^https?:\/\//i.test(sourceURL.trim())
 
+  const root = roots.find((candidate) => candidate.name === pageRoot)
+  const entries = root?.entries ?? []
+  const fileCount = countFiles(entries)
+  const totalBytes = sumBytes(entries)
+
   return (
-    <Box>
-      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ justifyContent: 'space-between', alignItems: { sm: 'flex-start' }, mb: 3.5 }}>
-        <Box>
-          <Typography variant="h4">Storage</Typography>
-          <Typography color="text.secondary" sx={{ mt: 0.75 }}>
-            Browse ISO images and virtual machine disk storage.
-          </Typography>
-        </Box>
-        <Stack direction="row" spacing={1}>
-          <Tooltip title="Refresh storage listing">
-            <span><Button variant="outlined" onClick={() => void load()} disabled={loading} startIcon={<RefreshRounded />}>Refresh</Button></span>
-          </Tooltip>
-          <Button variant="contained" onClick={openUpload} startIcon={<UploadFileRounded />}>Add files</Button>
+    <>
+      <PageHeader
+        title={rootDetails[pageRoot].title}
+        context={root ? <><Mono>{pageRoot}/</Mono> · {fileCount} file{fileCount === 1 ? '' : 's'} · {formatSize(totalBytes)}</> : undefined}
+        actions={
+          <>
+            <Button onClick={() => void load()} disabled={loading} startIcon={<RefreshRounded />}>Refresh</Button>
+            <Button variant="contained" color="primary" onClick={openUpload} startIcon={<UploadFileRounded />}>Add files</Button>
+          </>
+        }
+      />
+
+      {(error && !dialogOpen) || success ? (
+        <Stack spacing={1} sx={{ px: 2.5, pt: 1.5 }}>
+          {error && !dialogOpen && <Alert severity="error" onClose={() => setError('')}>{error}</Alert>}
+          {success && <Alert severity="success" onClose={() => setSuccess('')}>{success}</Alert>}
         </Stack>
-      </Stack>
+      ) : null}
 
-      {error && !dialogOpen && <Alert severity="error" onClose={() => setError('')} sx={{ mb: 2.5 }}>{error}</Alert>}
-      {success && <Alert severity="success" onClose={() => setSuccess('')} sx={{ mb: 2.5 }}>{success}</Alert>}
-
-      <Card variant="outlined" sx={{ overflow: 'hidden' }}>
-        <Box sx={{ px: 2.5, py: 2 }}>
-          <Typography variant="h6">Files</Typography>
-          <Typography variant="body2" color="text.secondary">The configured storage roots and their subdirectories.</Typography>
-        </Box>
-        <Divider />
-        {loading && roots.length === 0 ? (
-          <Box sx={{ minHeight: 240, display: 'grid', placeItems: 'center' }}><CircularProgress /></Box>
-        ) : (
-          <List disablePadding aria-label="Storage file tree">
-            {roots.map((root, index) => (
-              <Box key={root.name}>
-                {index > 0 && <Divider />}
-                <StorageTreeRoot root={root} uses={uses} />
-              </Box>
-            ))}
-          </List>
-        )}
-      </Card>
+      {loading && roots.length === 0 ? (
+        <Box sx={{ minHeight: 240, display: 'grid', placeItems: 'center' }}><CircularProgress size={22} /></Box>
+      ) : (
+        <TableContainer sx={{ borderRadius: 0 }}>
+          <Table className="dense" aria-label={`${rootDetails[pageRoot].title} files`}>
+            <TableHead>
+              <TableRow>
+                <TableCell sx={{ pl: 2.5 }}>Name</TableCell>
+                <TableCell>Type</TableCell>
+                <TableCell align="right">Size</TableCell>
+                <TableCell sx={{ display: { xs: 'none', lg: 'table-cell' } }}>Modified</TableCell>
+                <TableCell>Used by</TableCell>
+                <TableCell />
+              </TableRow>
+            </TableHead>
+            <TableBody>
+              {entries.map((entry) => <StorageEntry key={entry.path} entry={entry} root={pageRoot} depth={0} uses={uses} />)}
+              {entries.length === 0 && (
+                <TableRow><TableCell colSpan={6} align="center" sx={{ py: 6, height: 'auto', color: 'text.secondary' }}>{rootDetails[pageRoot].empty}</TableCell></TableRow>
+              )}
+            </TableBody>
+          </Table>
+        </TableContainer>
+      )}
 
       <Dialog open={dialogOpen} onClose={busy ? undefined : () => setDialogOpen(false)} fullWidth maxWidth="sm">
         <DialogTitle>Add files</DialogTitle>
@@ -443,6 +396,6 @@ export default function StoragePage() {
           </Button>
         </DialogActions>
       </Dialog>
-    </Box>
+    </>
   )
 }

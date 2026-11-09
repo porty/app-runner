@@ -1,44 +1,31 @@
-import { lazy, Suspense, useState, type ReactNode } from 'react'
+import { lazy, Suspense, type ReactNode } from 'react'
 import {
-  AppBar,
   Box,
   Button,
+  ButtonBase,
   Card,
   CardContent,
   CircularProgress,
-  Collapse,
-  Divider,
-  Drawer,
   IconButton,
-  List,
-  ListItemButton,
-  ListItemIcon,
-  ListItemText,
   MenuItem,
+  Select,
   Stack,
-  TextField,
-  Toolbar,
   Tooltip,
   Typography,
 } from '@mui/material'
 import {
-  AppsRounded,
-  Brightness4Rounded,
-  Brightness7Rounded,
-  ChevronLeftRounded,
-  ChevronRightRounded,
-  CloudSyncRounded,
-  CloudQueueRounded,
-  DashboardRounded,
-  ExpandLessRounded,
-  ExpandMoreRounded,
-  Inventory2Rounded,
-  LanRounded,
-  MemoryRounded,
-  PlayArrowRounded,
-  SettingsRounded,
-  StorageRounded,
-  TuneRounded,
+  AlbumOutlined,
+  SdStorageOutlined,
+  CloudQueueOutlined,
+  CloudSyncOutlined,
+  DarkModeOutlined,
+  DnsOutlined,
+  GridViewOutlined,
+  Inventory2Outlined,
+  LanOutlined,
+  LightModeOutlined,
+  StorageOutlined,
+  TuneOutlined,
 } from '@mui/icons-material'
 import { Navigate, NavLink, Route, Routes, useLocation } from 'react-router-dom'
 
@@ -51,11 +38,11 @@ import StoragePage from './StoragePage'
 import VirtualMachineSettingsPage from './VirtualMachineSettingsPage'
 import VirtualMachinesPage from './VirtualMachinesPage'
 import { refreshIntervals, type RefreshSpeed } from './refreshSettings'
+import { PageHeader } from './ui'
 
 const ConsolePage = lazy(() => import('./ConsolePage'))
 
-const expandedWidth = 272
-const collapsedWidth = 76
+const sidebarWidth = 232
 
 interface AppProps {
   mode: 'light' | 'dark'
@@ -64,290 +51,252 @@ interface AppProps {
   onRefreshSpeedChange: (speed: RefreshSpeed) => void
 }
 
-interface NavigationGroup {
+interface NavigationItem {
   label: string
+  path: string
   icon: ReactNode
-  children: Array<{ label: string; path: string; icon: ReactNode; disabled?: boolean }>
+  disabled?: boolean
+  children?: NavigationItem[]
 }
 
-const navigation: NavigationGroup[] = [
-  {
-    label: 'Workspace',
-    icon: <DashboardRounded />,
-    children: [
-      { label: 'Overview', path: '/', icon: <AppsRounded /> },
-      { label: 'Activity', path: '/activity', icon: <PlayArrowRounded />, disabled: true },
-    ],
-  },
+const navigation: Array<{ label?: string; items: NavigationItem[] }> = [
+  { items: [{ label: 'Overview', path: '/', icon: <GridViewOutlined /> }] },
   {
     label: 'Compute',
-    icon: <MemoryRounded />,
-    children: [
-      { label: 'Virtual machines', path: '/compute/virtual-machines', icon: <CloudQueueRounded /> },
-      { label: 'Containers', path: '/compute/containers', icon: <Inventory2Rounded />, disabled: true },
+    items: [
+      { label: 'Virtual machines', path: '/compute/virtual-machines', icon: <DnsOutlined /> },
+      { label: 'Containers', path: '/compute/containers', icon: <Inventory2Outlined />, disabled: true },
     ],
   },
   {
-    label: 'Configuration',
-    icon: <SettingsRounded />,
-    children: [
-      { label: 'Storage', path: '/configuration/storage', icon: <StorageRounded /> },
-      { label: 'Cloud Init', path: '/configuration/cloud-init', icon: <CloudSyncRounded /> },
-      { label: 'Networking', path: '/configuration/networking', icon: <LanRounded /> },
-      { label: 'Preferences', path: '/configuration/preferences', icon: <TuneRounded />, disabled: true },
+    label: 'Infrastructure',
+    items: [
+      { label: 'Networking', path: '/configuration/networking', icon: <LanOutlined /> },
+      {
+        label: 'Storage',
+        path: '/configuration/storage',
+        icon: <StorageOutlined />,
+        children: [
+          { label: 'ISO images', path: '/configuration/storage/iso', icon: <AlbumOutlined /> },
+          { label: 'Disk images', path: '/configuration/storage/disks', icon: <SdStorageOutlined /> },
+        ],
+      },
+      { label: 'Cloud-init templates', path: '/configuration/cloud-init', icon: <CloudSyncOutlined /> },
+      { label: 'Preferences', path: '/configuration/preferences', icon: <TuneOutlined />, disabled: true },
     ],
   },
 ]
 
-function Sidebar({ expanded, onToggle }: { expanded: boolean; onToggle: () => void }) {
-  const location = useLocation()
-  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({
-    Workspace: true,
-    Compute: true,
-    Configuration: true,
-  })
-  const width = expanded ? expandedWidth : collapsedWidth
+function isActive(pathname: string, path: string) {
+  return path === '/' ? pathname === '/' : pathname === path || pathname.startsWith(`${path}/`)
+}
 
+function NavItem({ item, nested }: { item: NavigationItem; nested?: boolean }) {
+  const location = useLocation()
+  if (item.children) {
+    return (
+      <>
+        <Box sx={(theme) => ({ height: 32, px: 1.25, gap: 1.25, display: 'flex', alignItems: 'center', fontSize: 13, color: theme.tokens.muted, '& svg': { fontSize: 17, color: theme.tokens.faint } })}>
+          {item.icon}
+          <span>{item.label}</span>
+        </Box>
+        {item.children.map((child) => <NavItem key={child.path} item={child} nested />)}
+      </>
+    )
+  }
+  const active = isActive(location.pathname, item.path)
   return (
-    <Drawer
-      variant="permanent"
+    <ButtonBase
+      component={NavLink}
+      to={item.path}
+      disabled={item.disabled}
+      aria-current={active ? 'page' : undefined}
+      sx={(theme) => ({
+        height: 32,
+        width: '100%',
+        pl: nested ? '38px' : 1.25,
+        pr: 1.25,
+        gap: 1.25,
+        justifyContent: 'flex-start',
+        borderRadius: '6px',
+        fontSize: 13,
+        fontFamily: 'inherit',
+        color: active ? theme.tokens.text : theme.tokens.muted,
+        background: active ? theme.tokens.panel : 'transparent',
+        boxShadow: active ? `inset 0 0 0 1px ${theme.tokens.border}` : 'none',
+        '& svg': { fontSize: 17, color: active ? theme.tokens.accent : theme.tokens.faint, display: nested ? 'none' : 'block' },
+        '&:hover': { color: theme.tokens.text, background: active ? theme.tokens.panel : theme.tokens.hover },
+        '&.Mui-disabled': { opacity: 0.45 },
+      })}
+    >
+      {item.icon}
+      <Box component="span" sx={{ flex: 1, textAlign: 'left' }}>{item.label}</Box>
+      {item.disabled && <Box component="span" sx={{ fontSize: 11, color: 'text.disabled' }}>Later</Box>}
+    </ButtonBase>
+  )
+}
+
+function Sidebar({ mode, onToggleMode, refreshSpeed, onRefreshSpeedChange }: AppProps) {
+  return (
+    <Box
+      component="nav"
       sx={{
-        width,
+        width: { xs: '100%', md: sidebarWidth },
         flexShrink: 0,
-        '& .MuiDrawer-paper': {
-          width,
-          overflowX: 'hidden',
-          borderRightColor: 'divider',
-          transition: (theme) => theme.transitions.create('width'),
-        },
+        display: 'flex',
+        flexDirection: 'column',
+        py: 1,
+        px: 0.5,
+        position: { md: 'sticky' },
+        top: { md: 8 },
+        height: { md: 'calc(100vh - 16px)' },
       }}
     >
-      <Toolbar sx={{ minHeight: 72, px: expanded ? 2.5 : 1.5, gap: 1.5 }}>
+      <Stack direction="row" spacing={1.25} sx={{ alignItems: 'center', px: 1, height: 40, mb: 1.5 }}>
         <Box
-          sx={{
-            width: 38,
-            height: 38,
-            borderRadius: 2.5,
+          sx={(theme) => ({
+            width: 26,
+            height: 26,
+            borderRadius: '6px',
             display: 'grid',
             placeItems: 'center',
-            color: 'primary.contrastText',
-            bgcolor: 'primary.main',
-            flexShrink: 0,
-          }}
+            fontSize: 11,
+            fontWeight: 700,
+            color: theme.tokens.accent,
+            background: theme.palette.mode === 'dark' ? '#252A3D' : '#E3E9FF',
+          })}
         >
-          <PlayArrowRounded />
+          AR
         </Box>
-        {expanded && (
-          <Box sx={{ minWidth: 0 }}>
-            <Typography variant="h6" noWrap>
-              App Runner
-            </Typography>
-            <Typography variant="caption" color="text.secondary" noWrap>
-              Infrastructure console
-            </Typography>
+        <Box sx={{ minWidth: 0 }}>
+          <Typography sx={{ fontSize: 13, fontWeight: 600, lineHeight: 1.2 }}>App Runner</Typography>
+          <Typography sx={{ fontSize: 11.5, color: 'text.secondary', lineHeight: 1.3 }} noWrap>{window.location.hostname}</Typography>
+        </Box>
+      </Stack>
+      <Box sx={{ display: 'flex', flexDirection: { xs: 'row', md: 'column' }, flexWrap: 'wrap', gap: 0.25 }}>
+        {navigation.map((group, index) => (
+          <Box key={group.label ?? index} sx={{ width: { md: '100%' }, mb: { md: 1.5 } }}>
+            {group.label && (
+              <Typography sx={{ fontSize: 11.5, color: 'text.secondary', px: 1.25, mb: 0.5, display: { xs: 'none', md: 'block' } }}>{group.label}</Typography>
+            )}
+            {group.items.map((item) => <NavItem key={item.path} item={item} />)}
           </Box>
-        )}
-      </Toolbar>
-      <Divider />
-      <List sx={{ px: 1, py: 1.5 }}>
-        {navigation.map((group) => {
-          const open = openGroups[group.label]
-          return (
-            <Box key={group.label} sx={{ mb: 0.5 }}>
-              <Tooltip title={expanded ? '' : group.label} placement="right">
-                <ListItemButton
-                  onClick={() =>
-                    expanded &&
-                    setOpenGroups((groups) => ({ ...groups, [group.label]: !groups[group.label] }))
-                  }
-                  sx={{ minHeight: 44, px: 1.5, borderRadius: 2 }}
-                >
-                  <ListItemIcon sx={{ minWidth: 0, mr: expanded ? 1.5 : 'auto', justifyContent: 'center' }}>
-                    {group.icon}
-                  </ListItemIcon>
-                  {expanded && (
-                    <ListItemText primary={group.label} slotProps={{ primary: { sx: { fontWeight: 650 } } }} />
-                  )}
-                  {expanded && (open ? <ExpandLessRounded /> : <ExpandMoreRounded />)}
-                </ListItemButton>
-              </Tooltip>
-              <Collapse in={expanded && open} timeout="auto" unmountOnExit>
-                <List component="div" disablePadding>
-                  {group.children.map((item) => (
-                    <ListItemButton
-                      key={item.path}
-                      component={NavLink}
-                      to={item.path}
-                      disabled={item.disabled}
-                      selected={location.pathname === item.path || location.pathname.startsWith(`${item.path}/`)}
-                      sx={{ minHeight: 40, pl: 3.25, borderRadius: 2, my: 0.25 }}
-                    >
-                      <ListItemIcon sx={{ minWidth: 36 }}>{item.icon}</ListItemIcon>
-                      <ListItemText primary={item.label} secondary={item.disabled ? 'Coming later' : undefined} slotProps={{ primary: { variant: 'body2' }, secondary: { variant: 'caption' } }} />
-                    </ListItemButton>
-                  ))}
-                </List>
-              </Collapse>
-            </Box>
-          )
-        })}
-      </List>
-      <Box sx={{ mt: 'auto', p: 1 }}>
-        <Tooltip title={expanded ? 'Collapse navigation' : 'Expand navigation'} placement="right">
-          <ListItemButton onClick={onToggle} sx={{ borderRadius: 2, minHeight: 44, px: 1.5 }}>
-            <ListItemIcon sx={{ minWidth: 0, mr: expanded ? 1.5 : 'auto', justifyContent: 'center' }}>
-              {expanded ? <ChevronLeftRounded /> : <ChevronRightRounded />}
-            </ListItemIcon>
-            {expanded && <ListItemText primary="Collapse navigation" />}
-          </ListItemButton>
-        </Tooltip>
+        ))}
       </Box>
-    </Drawer>
+      <Stack direction="row" spacing={0.75} sx={{ mt: 'auto', px: 0.5, pt: 1, alignItems: 'center' }}>
+        <Tooltip title="Automatic update speed">
+          <Select
+            size="small"
+            value={refreshSpeed}
+            onChange={(event) => onRefreshSpeedChange(event.target.value as RefreshSpeed)}
+            inputProps={{ 'aria-label': 'Automatic update speed' }}
+            sx={{ flex: 1, height: 28, fontSize: 12 }}
+          >
+            <MenuItem value="pause">⏸️ Paused</MenuItem>
+            <MenuItem value="turtle">🐢 Turtle</MenuItem>
+            <MenuItem value="llama">🦙 Llama</MenuItem>
+            <MenuItem value="cheetah">🐆 Cheetah</MenuItem>
+          </Select>
+        </Tooltip>
+        <Tooltip title={`Use ${mode === 'dark' ? 'light' : 'dark'} mode`}>
+          <IconButton onClick={onToggleMode} aria-label={`Use ${mode === 'dark' ? 'light' : 'dark'} mode`}>
+            {mode === 'dark' ? <LightModeOutlined /> : <DarkModeOutlined />}
+          </IconButton>
+        </Tooltip>
+      </Stack>
+    </Box>
   )
 }
 
 function Overview() {
   const destinations = [
-    { label: 'Virtual machines', description: 'Create, start, and manage QEMU/KVM workloads.', path: '/compute/virtual-machines', icon: <CloudQueueRounded /> },
-    { label: 'Networking', description: 'Inspect bridges, diagnostics, and managed guest network services.', path: '/configuration/networking', icon: <LanRounded /> },
-    { label: 'Storage', description: 'Browse ISO images, cloud images, and virtual machine disks.', path: '/configuration/storage', icon: <StorageRounded /> },
-    { label: 'Cloud Init', description: 'Maintain reusable first-boot user-data templates.', path: '/configuration/cloud-init', icon: <CloudSyncRounded /> },
+    { label: 'Virtual machines', description: 'Create, start and manage QEMU/KVM guests.', path: '/compute/virtual-machines', icon: <DnsOutlined /> },
+    { label: 'Networking', description: 'Bridges, diagnostics and managed DHCP, NAT and DNS.', path: '/configuration/networking', icon: <LanOutlined /> },
+    { label: 'Storage', description: 'Installer ISOs, cloud images and guest disks.', path: '/configuration/storage/iso', icon: <StorageOutlined /> },
+    { label: 'Cloud-init templates', description: 'Reusable first-boot user data.', path: '/configuration/cloud-init', icon: <CloudSyncOutlined /> },
   ]
 
   return (
-    <Page title="Overview" description="A local control plane for virtual machines on this host.">
-      <Stack direction={{ xs: 'column', lg: 'row' }} spacing={2.5} sx={{ flexWrap: 'wrap' }}>
+    <>
+      <PageHeader title="Overview" />
+      <Box sx={{ p: 2.5, display: 'grid', gap: 1.5, gridTemplateColumns: { xs: '1fr', md: 'repeat(2, minmax(0, 1fr))', xl: 'repeat(4, minmax(0, 1fr))' } }}>
         {destinations.map((destination) => (
-          <Card key={destination.path} variant="outlined" sx={{ flex: '1 1 260px' }}>
-            <CardContent sx={{ p: 3 }}>
-              <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center', mb: 1 }}>
+          <Card key={destination.path}>
+            <CardContent>
+              <Stack direction="row" spacing={1} sx={{ alignItems: 'center', mb: 0.75, '& svg': { fontSize: 17, color: 'primary.main' } }}>
                 {destination.icon}
-                <Typography variant="h6">{destination.label}</Typography>
+                <Typography sx={{ fontSize: 13, fontWeight: 600 }}>{destination.label}</Typography>
               </Stack>
-              <Typography color="text.secondary" sx={{ mb: 2.5 }}>{destination.description}</Typography>
-              <Button component={NavLink} to={destination.path} variant="outlined">Open</Button>
+              <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>{destination.description}</Typography>
+              <Button component={NavLink} to={destination.path}>Open</Button>
             </CardContent>
           </Card>
         ))}
-      </Stack>
-    </Page>
-  )
-}
-
-function Page({ title, description, children }: { title: string; description: string; children: ReactNode }) {
-  return (
-    <Box>
-      <Typography variant="h4">{title}</Typography>
-      <Typography color="text.secondary" sx={{ mt: 0.75, mb: 3.5 }}>
-        {description}
-      </Typography>
-      {children}
-    </Box>
+      </Box>
+    </>
   )
 }
 
 function PlaceholderPage({ title, description }: { title: string; description: string }) {
   return (
-    <Page title={title} description={description}>
-      <Card variant="outlined">
-        <CardContent sx={{ minHeight: 220, display: 'grid', placeItems: 'center', textAlign: 'center' }}>
-          <Box>
-            <Typography variant="h6">Ready for the next milestone</Typography>
-            <Typography color="text.secondary" sx={{ mt: 1 }}>
-              This navigation destination is in place and will gain management controls as the backend grows.
-            </Typography>
-          </Box>
-        </CardContent>
-      </Card>
-    </Page>
+    <>
+      <PageHeader title={title} context={description} />
+      <Box sx={{ minHeight: 240, display: 'grid', placeItems: 'center', textAlign: 'center', color: 'text.secondary' }}>
+        <Box>
+          <CloudQueueOutlined sx={{ fontSize: 28, color: 'text.disabled' }} />
+          <Typography sx={{ fontSize: 13, color: 'text.primary', mt: 1 }}>Not available yet</Typography>
+          <Typography variant="body2" color="text.secondary">This page will gain controls as the backend grows.</Typography>
+        </Box>
+      </Box>
+    </>
   )
 }
 
-export default function App({ mode, onToggleMode, refreshSpeed, onRefreshSpeedChange }: AppProps) {
-  const [sidebarExpanded, setSidebarExpanded] = useState(true)
-  const drawerWidth = sidebarExpanded ? expandedWidth : collapsedWidth
+// Pages that have not moved to the panel layout yet keep their own headings,
+// so give them the padding they used to get from the old shell.
+function Padded({ children }: { children: ReactNode }) {
+  return <Box sx={{ p: { xs: 2, md: 3 }, maxWidth: 1280 }}>{children}</Box>
+}
+
+const loading = <Box sx={{ minHeight: 320, display: 'grid', placeItems: 'center' }}><CircularProgress size={22} /></Box>
+
+export default function App(props: AppProps) {
+  const refreshInterval = refreshIntervals[props.refreshSpeed]
 
   return (
-    <Box sx={{ display: 'flex', minHeight: '100vh' }}>
-      <Sidebar expanded={sidebarExpanded} onToggle={() => setSidebarExpanded((expanded) => !expanded)} />
-      <AppBar
-        position="fixed"
-        color="inherit"
-        elevation={0}
-        sx={{
-          ml: `${drawerWidth}px`,
-          width: `calc(100% - ${drawerWidth}px)`,
-          borderBottom: 1,
-          borderColor: 'divider',
-          transition: (theme) => theme.transitions.create(['margin-left', 'width']),
-        }}
-      >
-        <Toolbar sx={{ minHeight: 72, justifyContent: 'space-between' }}>
-          <Box>
-            <Typography variant="body2" sx={{ fontWeight: 700 }}>
-              Local environment
-            </Typography>
-            <Typography variant="caption" color="text.secondary">
-              Control plane workspace
-            </Typography>
-          </Box>
-          <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
-            <TextField
-              select
-              size="small"
-              label="Auto update"
-              value={refreshSpeed}
-              onChange={(event) => onRefreshSpeedChange(event.target.value as RefreshSpeed)}
-              sx={{ minWidth: 142 }}
-              slotProps={{ select: { inputProps: { 'aria-label': 'Automatic update speed' } } }}
-            >
-              <MenuItem value="pause">⏸️ Paused</MenuItem>
-              <MenuItem value="turtle">🐢 Turtle</MenuItem>
-              <MenuItem value="llama">🦙 Llama</MenuItem>
-              <MenuItem value="cheetah">🐆 Cheetah</MenuItem>
-            </TextField>
-            <Tooltip title={`Use ${mode === 'dark' ? 'light' : 'dark'} mode`}>
-              <IconButton onClick={onToggleMode} aria-label={`Use ${mode === 'dark' ? 'light' : 'dark'} mode`}>
-                {mode === 'dark' ? <Brightness7Rounded /> : <Brightness4Rounded />}
-              </IconButton>
-            </Tooltip>
-          </Stack>
-        </Toolbar>
-      </AppBar>
+    <Box sx={{ display: 'flex', flexDirection: { xs: 'column', md: 'row' }, gap: 1, p: 1, minHeight: '100vh' }}>
+      <Sidebar {...props} />
       <Box
         component="main"
-        sx={{
-          flexGrow: 1,
+        sx={(theme) => ({
+          flex: 1,
           minWidth: 0,
-          pt: '72px',
-          transition: (theme) => theme.transitions.create('margin-left'),
-        }}
+          display: 'flex',
+          flexDirection: 'column',
+          background: theme.tokens.panel,
+          border: `1px solid ${theme.tokens.border}`,
+          borderRadius: '10px',
+          overflow: 'hidden',
+          minHeight: { md: 'calc(100vh - 16px)' },
+        })}
       >
-        <Box sx={{ p: { xs: 2.5, md: 4 }, maxWidth: 1280, mx: 'auto' }}>
-          <HostWarnings />
-          <Routes>
-            <Route path="/" element={<Overview />} />
-            <Route path="/activity" element={<PlaceholderPage title="Activity" description="Recent control plane events and operations." />} />
-            <Route path="/compute/virtual-machines" element={<VirtualMachinesPage refreshInterval={refreshIntervals[refreshSpeed]} />} />
-            <Route path="/compute/virtual-machines/new" element={<CreateVirtualMachinePage />} />
-            <Route path="/compute/virtual-machines/:id/settings" element={<VirtualMachineSettingsPage />} />
-            <Route
-              path="/compute/virtual-machines/:id/console"
-              element={
-                <Suspense fallback={<Box sx={{ minHeight: 320, display: 'grid', placeItems: 'center' }}><CircularProgress /></Box>}>
-                  <ConsolePage />
-                </Suspense>
-              }
-            />
-            <Route path="/compute/containers" element={<PlaceholderPage title="Containers" description="Manage Docker, Podman, and system containers." />} />
-            <Route path="/configuration/storage" element={<StoragePage />} />
-            <Route path="/configuration/cloud-init" element={<CloudInitPage />} />
-            <Route path="/configuration/networking" element={<NetworkingPage refreshInterval={refreshIntervals[refreshSpeed]} />} />
-            <Route path="/configuration/networking/bridges/:bridgeName" element={<BridgeSettingsPage refreshInterval={refreshIntervals[refreshSpeed]} />} />
-            <Route path="/configuration/preferences" element={<PlaceholderPage title="Preferences" description="Tune the App Runner experience." />} />
-            <Route path="*" element={<Navigate to="/" replace />} />
-          </Routes>
-        </Box>
+        <HostWarnings />
+        <Routes>
+          <Route path="/" element={<Overview />} />
+          <Route path="/compute/virtual-machines" element={<VirtualMachinesPage refreshInterval={refreshInterval} />} />
+          <Route path="/compute/virtual-machines/new" element={<Padded><CreateVirtualMachinePage /></Padded>} />
+          <Route path="/compute/virtual-machines/:id/settings" element={<Padded><VirtualMachineSettingsPage /></Padded>} />
+          <Route path="/compute/virtual-machines/:id/console" element={<Padded><Suspense fallback={loading}><ConsolePage /></Suspense></Padded>} />
+          <Route path="/compute/containers" element={<PlaceholderPage title="Containers" description="Docker, Podman and system containers" />} />
+          <Route path="/configuration/storage" element={<Navigate to="/configuration/storage/iso" replace />} />
+          <Route path="/configuration/storage/iso" element={<StoragePage key="iso" root="iso" />} />
+          <Route path="/configuration/storage/disks" element={<StoragePage key="disk" root="disk" />} />
+          <Route path="/configuration/cloud-init" element={<Padded><CloudInitPage /></Padded>} />
+          <Route path="/configuration/networking" element={<NetworkingPage refreshInterval={refreshInterval} />} />
+          <Route path="/configuration/networking/bridges/:bridgeName" element={<Padded><BridgeSettingsPage refreshInterval={refreshInterval} /></Padded>} />
+          <Route path="/configuration/preferences" element={<PlaceholderPage title="Preferences" description="Tune the App Runner experience" />} />
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
       </Box>
     </Box>
   )

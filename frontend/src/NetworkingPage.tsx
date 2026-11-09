@@ -1,12 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import {
   Alert,
   AlertTitle,
   Box,
   Button,
   ButtonGroup,
-  Card,
-  CardContent,
   Checkbox,
   Chip,
   Dialog,
@@ -14,6 +12,7 @@ import {
   DialogContent,
   DialogTitle,
   FormControlLabel,
+  IconButton,
   LinearProgress,
   MenuItem,
   Stack,
@@ -35,9 +34,7 @@ import {
   CheckCircleRounded,
   DeleteOutlineRounded,
   ErrorOutlineRounded,
-  HubRounded,
   LinkOffRounded,
-  NetworkCheckRounded,
   RefreshRounded,
   SettingsEthernetRounded,
   WarningAmberRounded,
@@ -54,6 +51,8 @@ import {
   type NetworkingStatus,
   type PendingNetworkChange,
 } from './api'
+import { monoFont } from './theme'
+import { Mono, PageHeader, StatusDot } from './ui'
 
 export default function NetworkingPage({ refreshInterval }: { refreshInterval: number | null }) {
   const [status, setStatus] = useState<NetworkingStatus | null>(null)
@@ -144,95 +143,99 @@ export default function NetworkingPage({ refreshInterval }: { refreshInterval: n
   const mutationsDisabled = busy || Boolean(status?.pending_change) || !status?.can_manage
 
   return (
-    <Box>
-      <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} sx={{ justifyContent: 'space-between', mb: 3.5 }}>
-        <Box>
-          <Typography variant="h4">Networking</Typography>
-          <Typography color="text.secondary" sx={{ mt: 0.75 }}>
-            Inspect Linux bridges, workload assignments, and the backend's effective permissions.
-          </Typography>
-        </Box>
-        <Stack direction="row" spacing={1} sx={{ alignSelf: { md: 'center' } }}>
-          <Button startIcon={<RefreshRounded />} onClick={() => void refresh(true)} disabled={loading}>Refresh</Button>
-          <Button variant="contained" startIcon={<AddRounded />} onClick={() => setCreateOpen(true)} disabled={mutationsDisabled}>
-            Create bridge
-          </Button>
-        </Stack>
-      </Stack>
-
-      {status?.pending_change && (
-        <PendingChangeAlert pending={status.pending_change} busy={busy} onConfirm={confirm} onRevert={revert} />
-      )}
-      {error && <Alert severity="error" onClose={() => setError('')} sx={{ mb: 2.5 }}>{error}</Alert>}
-      {status && !status.can_manage && (
-        <Alert severity="warning" sx={{ mb: 2.5 }}>
-          <AlertTitle>Read-only networking</AlertTitle>
-          This backend lacks CAP_NET_ADMIN. Diagnostics are live, but bridge controls are disabled. See the permission check below for the exact remediation.
-        </Alert>
-      )}
-
+    <>
+      <PageHeader
+        title="Networking"
+        context={status ? `${bridges.length} bridge${bridges.length === 1 ? '' : 's'} · ${interfaces.length} host interfaces` : undefined}
+        actions={
+          <>
+            <Button startIcon={<RefreshRounded />} onClick={() => void refresh(true)} disabled={loading}>Refresh</Button>
+            <Button variant="contained" color="primary" startIcon={<AddRounded />} onClick={() => setCreateOpen(true)} disabled={mutationsDisabled}>
+              Create bridge
+            </Button>
+          </>
+        }
+      />
       {status && <IdentitySummary status={status} />}
 
-      <Typography variant="h5" sx={{ mt: 4, mb: 2 }}>Linux bridges</Typography>
-      {bridges.length === 0 && !loading && (
-        <Alert severity="info" sx={{ mb: 2.5 }}>
-          No Linux bridges were detected. {status?.can_manage ? 'Create one here or configure one outside App Runner.' : 'Grant bridge modification permission or configure one outside App Runner.'}
-        </Alert>
-      )}
-      {bridges.length > 0 && (
-        <TableContainer sx={{ border: 1, borderColor: 'divider', borderRadius: 2, bgcolor: 'background.paper' }}>
-          <Table size="small" sx={{ minWidth: 1100 }}>
-            <TableHead>
-              <TableRow>
-                <TableCell>Bridge</TableCell>
-                <TableCell>State</TableCell>
-                <TableCell>Member interfaces</TableCell>
-                <TableCell>Network services</TableCell>
-                <TableCell>Managed workloads</TableCell>
-                <TableCell align="right">Actions</TableCell>
-              </TableRow>
-            </TableHead>
+      <Box sx={{ p: 2.5, display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+        {status?.pending_change && (
+          <PendingChangeAlert pending={status.pending_change} busy={busy} onConfirm={confirm} onRevert={revert} />
+        )}
+        {error && <Alert severity="error" onClose={() => setError('')}>{error}</Alert>}
+        {status && !status.can_manage && (
+          <Alert severity="warning">
+            <AlertTitle>Read-only networking</AlertTitle>
+            This backend lacks CAP_NET_ADMIN. Diagnostics are live, but bridge controls are disabled. The permission check under Backend diagnostics has the exact fix.
+          </Alert>
+        )}
+
+        <SectionTitle>Linux bridges</SectionTitle>
+        {bridges.length === 0 && !loading && (
+          <Alert severity="info">
+            No Linux bridges were detected. {status?.can_manage ? 'Create one here or configure one outside App Runner.' : 'Grant bridge modification permission or configure one outside App Runner.'}
+          </Alert>
+        )}
+        {bridges.length > 0 && (
+          <TableContainer sx={tableFrame}>
+            <Table className="dense">
+              <TableHead>
+                <TableRow>
+                  <TableCell>Bridge</TableCell>
+                  <TableCell>State</TableCell>
+                  <TableCell>Address</TableCell>
+                  <TableCell>Members</TableCell>
+                  <TableCell>Services</TableCell>
+                  <TableCell>Guests</TableCell>
+                  <TableCell align="right" />
+                </TableRow>
+              </TableHead>
+              <TableBody>
+                {bridges.map((bridge) => (
+                  <BridgeRow
+                    key={bridge.name}
+                    bridge={bridge}
+                    disabled={mutationsDisabled}
+                    configurationDisabled={mutationsDisabled}
+                    canAttach={attachableInterfaces.length > 0}
+                    onApply={apply}
+                    onRestore={() => void restoreMissingBridge(bridge.name)}
+                    onAttach={() => {
+                      setAttachBridge(bridge.name)
+                      setAttachInterface(attachableInterfaces[0]?.name ?? '')
+                    }}
+                  />
+                ))}
+              </TableBody>
+            </Table>
+          </TableContainer>
+        )}
+
+        <SectionTitle>Host interfaces</SectionTitle>
+        <TableContainer sx={tableFrame}>
+          <Table className="dense">
+            <TableHead><TableRow><TableCell>Interface</TableCell><TableCell>State</TableCell><TableCell>Master</TableCell><TableCell>Addresses</TableCell><TableCell>MAC</TableCell><TableCell align="right">MTU</TableCell></TableRow></TableHead>
             <TableBody>
-              {bridges.map((bridge) => (
-                <BridgeRow
-                  key={bridge.name}
-                  bridge={bridge}
-                  disabled={mutationsDisabled}
-                  configurationDisabled={mutationsDisabled}
-                  canAttach={attachableInterfaces.length > 0}
-                  onApply={apply}
-                  onRestore={() => void restoreMissingBridge(bridge.name)}
-                  onAttach={() => {
-                    setAttachBridge(bridge.name)
-                    setAttachInterface(attachableInterfaces[0]?.name ?? '')
-                  }}
-                />
+              {interfaces.map((networkInterface) => (
+                <TableRow key={networkInterface.name} hover>
+                  <TableCell>
+                    <Mono sx={{ fontWeight: 500 }}>{networkInterface.name}</Mono>
+                    {networkInterface.is_bridge && <Box component="span" sx={{ color: 'text.secondary', fontSize: 12, ml: 1 }}>bridge</Box>}
+                  </TableCell>
+                  <TableCell><StatusDot tone={networkInterface.is_up ? 'ok' : 'off'} label={networkInterface.is_up ? 'Up' : 'Down'} /></TableCell>
+                  <TableCell>{networkInterface.master ? <Mono>{networkInterface.master}</Mono> : <Muted>—</Muted>}</TableCell>
+                  <TableCell>{(networkInterface.addresses ?? []).length ? <Mono>{(networkInterface.addresses ?? []).join(', ')}</Mono> : <Muted>—</Muted>}</TableCell>
+                  <TableCell>{networkInterface.hardware_address ? <Mono muted>{networkInterface.hardware_address}</Mono> : <Muted>—</Muted>}</TableCell>
+                  <TableCell align="right">{networkInterface.mtu}</TableCell>
+                </TableRow>
               ))}
             </TableBody>
           </Table>
         </TableContainer>
-      )}
 
-      <Typography variant="h5" sx={{ mt: 4, mb: 2 }}>Host interfaces</Typography>
-      <TableContainer sx={{ border: 1, borderColor: 'divider', borderRadius: 2, bgcolor: 'background.paper' }}>
-        <Table size="small">
-          <TableHead><TableRow><TableCell>Interface</TableCell><TableCell>State</TableCell><TableCell>Master</TableCell><TableCell>Addresses</TableCell><TableCell>MTU</TableCell></TableRow></TableHead>
-          <TableBody>
-            {interfaces.map((networkInterface) => (
-              <TableRow key={networkInterface.name} hover>
-                <TableCell><Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}><Typography sx={{ fontWeight: 650 }}>{networkInterface.name}</Typography>{networkInterface.is_bridge && <Chip label="bridge" size="small" />}</Stack></TableCell>
-                <TableCell><Chip size="small" color={networkInterface.is_up ? 'success' : 'default'} label={networkInterface.is_up ? 'Up' : 'Down'} /></TableCell>
-                <TableCell>{networkInterface.master || '—'}</TableCell>
-                <TableCell>{(networkInterface.addresses ?? []).join(', ') || '—'}</TableCell>
-                <TableCell>{networkInterface.mtu}</TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      </TableContainer>
-
-      <Typography variant="h5" sx={{ mt: 4, mb: 2 }}>Backend diagnostics</Typography>
-      <DiagnosticTable diagnostics={status?.diagnostics ?? []} />
+        <SectionTitle>Backend diagnostics</SectionTitle>
+        <DiagnosticTable diagnostics={status?.diagnostics ?? []} />
+      </Box>
 
       <Dialog open={createOpen} onClose={() => setCreateOpen(false)} fullWidth maxWidth="xs">
         <DialogTitle>Create Linux bridge</DialogTitle>
@@ -278,33 +281,36 @@ export default function NetworkingPage({ refreshInterval }: { refreshInterval: n
           </Button>
         </DialogActions>
       </Dialog>
-
-    </Box>
+    </>
   )
 }
 
 function IdentitySummary({ status }: { status: NetworkingStatus }) {
+  const groups = (status.user.groups ?? []).join(', ') || 'none reported'
   return (
-    <Card variant="outlined">
-      <CardContent>
-        <Stack direction={{ xs: 'column', md: 'row' }} spacing={3} sx={{ alignItems: { md: 'center' } }}>
-          <Box sx={{ flex: 1 }}>
-            <Typography variant="overline" color="text.secondary">Backend identity</Typography>
-            <Typography variant="h6">{status.user.username} <Typography component="span" color="text.secondary">UID {status.user.uid}</Typography></Typography>
-            <Typography variant="body2" color="text.secondary">Groups: {(status.user.groups ?? []).join(', ') || 'none reported'}</Typography>
-          </Box>
-          <Chip icon={<NetworkCheckRounded />} color={status.can_manage ? 'success' : 'warning'} label={status.can_manage ? 'Can modify bridges' : 'Diagnostics only'} />
-          <Chip color={status.user.has_cap_net_admin ? 'success' : 'default'} label={status.user.has_cap_net_admin ? 'CAP_NET_ADMIN present' : 'No CAP_NET_ADMIN'} />
-        </Stack>
-      </CardContent>
-    </Card>
+    <Stack direction="row" spacing={2.5} sx={{ px: 2.5, py: 1.25, alignItems: 'center', flexWrap: 'wrap', rowGap: 1, borderBottom: 1, borderColor: 'divider', fontSize: 12.5 }}>
+      <Box component="span"><Muted>Backend runs as</Muted> <Mono>{status.user.username}</Mono> <Muted>· UID {status.user.uid}</Muted></Box>
+      <Tooltip title={`Groups: ${groups}`}><Box component="span" sx={{ color: 'text.secondary', cursor: 'default' }}>{(status.user.groups ?? []).length} groups</Box></Tooltip>
+      <StatusDot tone={status.can_manage ? 'ok' : 'warn'} label={status.can_manage ? 'Can modify bridges' : 'Diagnostics only'} />
+      <StatusDot tone={status.user.has_cap_net_admin ? 'ok' : 'off'} label={status.user.has_cap_net_admin ? 'CAP_NET_ADMIN' : 'No CAP_NET_ADMIN'} />
+    </Stack>
   )
 }
+
+function SectionTitle({ children }: { children: string }) {
+  return <Typography component="h2" sx={{ fontSize: 13, fontWeight: 600, mt: 1 }}>{children}</Typography>
+}
+
+function Muted({ children }: { children: ReactNode }) {
+  return <Box component="span" sx={{ color: 'text.secondary' }}>{children}</Box>
+}
+
+const tableFrame = { border: 1, borderColor: 'divider', borderRadius: '8px' } as const
 
 function ServiceChip({ label, running }: { label: string, running: boolean }) {
   return (
     <Tooltip title={`${label.toUpperCase()} ${running ? 'running' : 'enabled but not running'}`}>
-      <Chip size="small" color={running ? 'success' : 'primary'} label={label} />
+      <Chip color={running ? 'success' : 'warning'} label={label} />
     </Tooltip>
   )
 }
@@ -329,111 +335,101 @@ function BridgeRow({ bridge, disabled, configurationDisabled, canAttach, onApply
     void onApply({ type: 'NETWORK_CHANGE_TYPE_DELETE_BRIDGE', bridge_name: bridge.name })
   }
 
+  const addresses = bridge.addresses ?? []
   return (
     <TableRow hover>
-        <TableCell sx={{ verticalAlign: 'top', minWidth: 210 }}>
-          <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
-            <HubRounded color="primary" fontSize="small" />
-            <Typography sx={{ fontWeight: 650 }}>{bridge.name}</Typography>
-          </Stack>
-          {bridge.description && <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>{bridge.description}</Typography>}
-          <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: bridge.description ? 0.25 : 0.75 }}>MTU {bridge.mtu}</Typography>
-          <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>{bridge.hardware_address || 'No hardware address'}</Typography>
-          <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>{(bridge.addresses ?? []).join(', ') || 'No addresses'}</Typography>
+        <TableCell>
+          <Tooltip title={`MTU ${bridge.mtu} · ${bridge.hardware_address || 'no hardware address'}`} placement="top-start">
+            <span><Mono sx={{ fontWeight: 500 }}>{bridge.name}</Mono></span>
+          </Tooltip>
+          {bridge.description && <Box component="span" sx={{ color: 'text.secondary', fontSize: 12, ml: 1 }}>{bridge.description}</Box>}
         </TableCell>
-        <TableCell sx={{ verticalAlign: 'top' }}>
-          <Stack spacing={0.75} sx={{ alignItems: 'flex-start' }}>
-            <Chip size="small" color={bridge.is_up ? 'success' : 'default'} label={bridge.is_up ? 'Up' : 'Down'} />
+        <TableCell>
+          <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center' }}>
+            <StatusDot tone={bridge.is_up ? 'ok' : 'off'} label={bridge.is_up ? 'Up' : 'Down'} />
             {issues.map((diagnostic) => (
               <Tooltip key={diagnostic.key} title={diagnostic.detail}>
-                <Chip
-                  size="small"
-                  color={diagnostic.status === 'DIAGNOSTIC_STATUS_FAIL' ? 'error' : 'warning'}
-                  icon={diagnostic.status === 'DIAGNOSTIC_STATUS_FAIL' ? <ErrorOutlineRounded /> : <WarningAmberRounded />}
-                  label={diagnostic.label}
-                />
+                <Chip color={diagnostic.status === 'DIAGNOSTIC_STATUS_FAIL' ? 'error' : 'warning'} label={diagnostic.label} />
               </Tooltip>
             ))}
-            {!bridge.usable_by_qemu && issues.length === 0 && (
-              <Chip size="small" color="warning" icon={<WarningAmberRounded />} label="Diagnostics required" />
-            )}
+            {!bridge.usable_by_qemu && issues.length === 0 && <Chip color="warning" label="Diagnostics required" />}
           </Stack>
         </TableCell>
-        <TableCell sx={{ verticalAlign: 'top', minWidth: 190 }}>
-          {members.length === 0 && <Typography variant="body2" color="text.secondary">None</Typography>}
-          <Stack spacing={0.75}>
+        <TableCell>
+          {addresses.length === 0 ? <Muted>—</Muted> : (
+            <Tooltip title={addresses.length > 1 ? addresses.join(', ') : ''}>
+              <span><Mono>{addresses[0]}</Mono>{addresses.length > 1 && <Muted> +{addresses.length - 1}</Muted>}</span>
+            </Tooltip>
+          )}
+        </TableCell>
+        <TableCell>
+          {members.length === 0 && <Muted>None</Muted>}
+          <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center' }}>
             {members.map((member) => (
-              <Stack key={member} direction="row" spacing={0.5} sx={{ alignItems: 'center' }}>
-                <Chip size="small" label={member} />
+              <Stack key={member} direction="row" sx={{ alignItems: 'center' }}>
+                <Mono>{member}</Mono>
                 <Tooltip title={`Detach ${member}`}>
                   <span>
-                    <Button
-                      size="small"
-                      color="warning"
+                    <IconButton
                       aria-label={`Detach ${member} from ${bridge.name}`}
                       disabled={disabled}
                       onClick={() => void onApply({ type: 'NETWORK_CHANGE_TYPE_DETACH_INTERFACE', bridge_name: bridge.name, interface_name: member })}
-                      sx={{ minWidth: 30, p: 0.25 }}
+                      sx={{ p: 0.25, ml: 0.25, '& svg': { fontSize: 14 } }}
                     >
-                      <LinkOffRounded fontSize="small" />
-                    </Button>
+                      <LinkOffRounded />
+                    </IconButton>
                   </span>
                 </Tooltip>
               </Stack>
             ))}
           </Stack>
         </TableCell>
-        <TableCell sx={{ verticalAlign: 'top', minWidth: 190 }}>
-          {!dhcp?.enabled && !dhcp?.gateway_only && <Chip size="small" label="none" />}
-          {dhcp?.gateway_only && (
-            <Stack spacing={0.75} sx={{ alignItems: 'flex-start' }}>
-              <Stack direction="row" spacing={0.5} sx={{ flexWrap: 'wrap', gap: 0.5 }}>
-                <Tooltip title="App Runner assigns the gateway address; an external DHCP server serves this bridge"><Chip size="small" label="gateway only" /></Tooltip>
-                {dhcp.nat_enabled && <ServiceChip label="nat" running={dhcp.nat_running} />}
-              </Stack>
-              <Typography variant="caption" color="text.secondary">{dhcp.cidr} · gateway {dhcp.server_address}</Typography>
-              {dhcp.last_error && <Typography variant="caption" color="error">{dhcp.last_error}</Typography>}
-            </Stack>
-          )}
-          {dhcp?.enabled && (
-            <Stack spacing={0.75} sx={{ alignItems: 'flex-start' }}>
-              <Stack direction="row" spacing={0.5} sx={{ flexWrap: 'wrap', gap: 0.5 }}>
-                <ServiceChip label="dhcp" running={dhcp.running} />
-                {dhcp.nat_enabled && <ServiceChip label="nat" running={dhcp.nat_running} />}
-                {dhcp.dns_enabled && <ServiceChip label="dns" running={dhcp.dns_running} />}
-              </Stack>
-              <Typography variant="caption" color="text.secondary">{dhcp.cidr} · {dhcp.active_leases} active lease{dhcp.active_leases === 1 ? '' : 's'}</Typography>
-              {dhcp.last_error && <Typography variant="caption" color="error">{dhcp.last_error}</Typography>}
+        <TableCell>
+          {!dhcp?.enabled && !dhcp?.gateway_only && <Muted>None</Muted>}
+          {(dhcp?.enabled || dhcp?.gateway_only) && (
+            <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center' }}>
+              {dhcp.gateway_only
+                ? <Tooltip title="App Runner assigns the gateway address; an external DHCP server serves this bridge"><Chip label="gateway only" /></Tooltip>
+                : <ServiceChip label="dhcp" running={dhcp.running} />}
+              {dhcp.nat_enabled && <ServiceChip label="nat" running={dhcp.nat_running} />}
+              {dhcp.enabled && dhcp.dns_enabled && <ServiceChip label="dns" running={dhcp.dns_running} />}
+              <Tooltip title={dhcp.gateway_only ? `Gateway ${dhcp.server_address}` : `${dhcp.active_leases} active lease${dhcp.active_leases === 1 ? '' : 's'}`}>
+                <span><Mono muted sx={{ ml: 0.5, fontSize: 11.5 }}>{dhcp.cidr}</Mono></span>
+              </Tooltip>
+              {dhcp.last_error && <Tooltip title={dhcp.last_error}><ErrorOutlineRounded sx={{ fontSize: 15, color: 'error.main' }} /></Tooltip>}
             </Stack>
           )}
         </TableCell>
-        <TableCell sx={{ verticalAlign: 'top', minWidth: 180 }}>
-          {workloads.length === 0 && <Typography variant="body2" color="text.secondary">None</Typography>}
-          <Stack direction="row" spacing={0.5} sx={{ flexWrap: 'wrap', gap: 0.5 }}>
-            {workloads.map((workload) => (
+        <TableCell>
+          {workloads.length === 0 && <Muted>None</Muted>}
+          <Stack direction="row" sx={{ gap: 0.5, overflow: 'hidden' }}>
+            {workloads.slice(0, 3).map((workload) => (
               <Chip
                 key={`${workload.workload_type}-${workload.id}`}
-                size="small"
                 component={workload.workload_type === 'virtual_machine' ? Link : 'div'}
                 to={workload.workload_type === 'virtual_machine' ? '/compute/virtual-machines' : undefined}
                 clickable={workload.workload_type === 'virtual_machine'}
                 color={workload.running ? 'success' : 'default'}
                 label={workload.name}
+                sx={{ fontFamily: monoFont, fontSize: 11 }}
               />
             ))}
+            {workloads.length > 3 && (
+              <Tooltip title={workloads.slice(3).map((workload) => workload.name).join(', ')}><Chip label={`+${workloads.length - 3}`} /></Tooltip>
+            )}
           </Stack>
         </TableCell>
-        <TableCell align="right" sx={{ verticalAlign: 'top', whiteSpace: 'nowrap' }}>
+        <TableCell align="right" sx={{ whiteSpace: 'nowrap', '& .MuiButtonGroup-root .MuiButton-root': { minWidth: 30, px: 0.75 }, '& .MuiButtonGroup-root svg': { fontSize: 16 } }}>
           {bridgeMissing && (
             <Tooltip title={`Create the missing ${bridge.name} bridge on this host`}>
               <span>
-                <Button variant="contained" size="small" disabled={disabled} onClick={onRestore} sx={{ mr: 1 }}>
+                <Button variant="contained" color="primary" size="small" disabled={disabled} onClick={onRestore} sx={{ mr: 1 }}>
                   Restore bridge
                 </Button>
               </span>
             </Tooltip>
           )}
-          <ButtonGroup size="small" variant="outlined" aria-label={`Actions for bridge ${bridge.name}`}>
+          <ButtonGroup size="small" variant="outlined" color="inherit" aria-label={`Actions for bridge ${bridge.name}`}>
             <Button
               aria-label={`Bring ${bridge.name} ${bridge.is_up ? 'down' : 'up'}`}
               disabled={disabled}
@@ -460,8 +456,8 @@ function DiagnosticTable({ diagnostics }: { diagnostics: NetworkDiagnostic[] }) 
   if (diagnostics.length === 0) return <Typography color="text.secondary">No diagnostics reported.</Typography>
 
   return (
-    <TableContainer sx={{ border: 1, borderColor: 'divider', borderRadius: 2, bgcolor: 'background.paper' }}>
-      <Table size="small">
+    <TableContainer sx={tableFrame}>
+      <Table size="small" sx={{ '& td': { py: 1, height: 'auto' } }}>
         <TableHead>
           <TableRow>
             <TableCell>Status</TableCell>
@@ -485,7 +481,7 @@ function DiagnosticTable({ diagnostics }: { diagnostics: NetworkDiagnostic[] }) 
                 <TableCell sx={{ verticalAlign: 'top', whiteSpace: 'nowrap' }}>
                   <Chip size="small" color={presentation.color} icon={presentation.icon} label={presentation.label} />
                 </TableCell>
-                <TableCell sx={{ verticalAlign: 'top', fontWeight: 650 }}>{diagnostic.label}</TableCell>
+                <TableCell sx={{ verticalAlign: 'top', fontWeight: 500, whiteSpace: 'nowrap' }}>{diagnostic.label}</TableCell>
                 <TableCell sx={{ verticalAlign: 'top' }}><DiagnosticText text={diagnostic.detail} /></TableCell>
                 <TableCell sx={{ verticalAlign: 'top' }}>
                   {diagnostic.remediation ? <DiagnosticText text={diagnostic.remediation} /> : <Typography component="span" color="text.secondary">—</Typography>}
@@ -515,9 +511,11 @@ function DiagnosticText({ text }: { text: string }) {
                 px: 1,
                 py: 0.75,
                 borderRadius: 1,
-                bgcolor: 'grey.900',
-                color: 'grey.100',
-                fontFamily: 'monospace',
+                bgcolor: 'background.default',
+                border: 1,
+                borderColor: 'divider',
+                color: 'text.primary',
+                fontFamily: monoFont,
                 fontSize: '0.78rem',
                 lineHeight: 1.5,
                 overflowX: 'auto',
@@ -568,7 +566,7 @@ function formatInlineCode(text: string) {
         <Box
           key={`${index}-${part}`}
           component="code"
-          sx={{ px: 0.5, py: 0.125, borderRadius: 0.75, bgcolor: 'action.hover', fontFamily: 'monospace', fontSize: '0.85em' }}
+          sx={{ px: 0.5, py: 0.125, borderRadius: 0.75, bgcolor: 'action.hover', fontFamily: monoFont, fontSize: '0.9em' }}
         >
           {explicitlyMarked ? part.slice(1, -1) : part}
         </Box>
@@ -597,10 +595,9 @@ function PendingChangeAlert({ pending, busy, onConfirm, onRevert }: {
     <Alert
       severity="warning"
       icon={<WarningAmberRounded />}
-      sx={{ mb: 2.5 }}
       action={
         <Stack direction="row" spacing={1}>
-          <Button color="inherit" variant="contained" disabled={busy || remaining === 0} onClick={() => void onConfirm(pending)}>Keep changes</Button>
+          <Button color="primary" variant="contained" disabled={busy || remaining === 0} onClick={() => void onConfirm(pending)}>Keep changes</Button>
           <Button color="inherit" disabled={busy} onClick={() => void onRevert(pending)}>Revert now</Button>
         </Stack>
       }

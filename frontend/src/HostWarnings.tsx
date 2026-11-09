@@ -33,7 +33,7 @@ export default function HostWarnings() {
         setDismissed(warning)
       }}
       action={<Button component={Link} to="/configuration/networking" color="inherit" size="small">Diagnostics</Button>}
-      sx={{ mb: 3 }}
+      sx={{ m: 2, mb: 0 }}
     >
       <AlertTitle>Bridge networking is unavailable</AlertTitle>
       {warning}

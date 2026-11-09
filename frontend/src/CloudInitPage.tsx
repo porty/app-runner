@@ -11,9 +11,11 @@ import {
   ListItemText,
   Stack,
   TextField,
+  Tooltip,
   Typography,
 } from '@mui/material'
-import { AddRounded, DeleteOutlineRounded, SaveRounded } from '@mui/icons-material'
+import { AddRounded, DeleteOutlineRounded, RocketLaunchOutlined, SaveRounded } from '@mui/icons-material'
+import { Link } from 'react-router-dom'
 
 import {
   createCloudInitTemplate,
@@ -202,7 +204,21 @@ export default function CloudInitPage() {
             />
             <Stack direction="row" spacing={1} sx={{ justifyContent: 'flex-end' }}>
               {!creating && <Button color="error" startIcon={<DeleteOutlineRounded />} onClick={() => void remove()} disabled={busy}>Delete</Button>}
-              <Button variant="contained" startIcon={<SaveRounded />} onClick={() => void save()} disabled={busy || !valid || !dirty}>
+              {!creating && (
+                <Tooltip title={dirty ? 'Save your changes first; the new VM gets the saved template' : `Create a virtual machine that uses ${selectedName}`}>
+                  <span>
+                    <Button
+                      component={Link}
+                      to={`/compute/virtual-machines/new?${new URLSearchParams({ cloud_init_template: selectedName ?? '' }).toString()}`}
+                      startIcon={<RocketLaunchOutlined />}
+                      disabled={busy || dirty}
+                    >
+                      Launch VM
+                    </Button>
+                  </span>
+                </Tooltip>
+              )}
+              <Button variant="contained" color="primary" startIcon={<SaveRounded />} onClick={() => void save()} disabled={busy || !valid || !dirty}>
                 {busy ? 'Saving…' : creating ? 'Create template' : 'Save changes'}
               </Button>
             </Stack>

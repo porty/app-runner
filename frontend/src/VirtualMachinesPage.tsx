@@ -1,14 +1,14 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import {
   Alert,
   Box,
   Button,
-  Chip,
   Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
   IconButton,
+  InputAdornment,
   Stack,
   Table,
   TableBody,
@@ -22,27 +22,47 @@ import {
 } from '@mui/material'
 import {
   AddRounded,
-  ContentCopyRounded,
+  ContentCopyOutlined,
   DeleteOutlineRounded,
-  DesktopWindowsRounded,
+  DnsOutlined,
   PlayArrowRounded,
   PowerSettingsNewRounded,
-  SettingsRounded,
+  SearchRounded,
+  SettingsOutlined,
   StopRounded,
+  TerminalRounded,
 } from '@mui/icons-material'
 import { Link } from 'react-router-dom'
 
 import { cloneVM, deleteVM, listVMs, startVM, stopVM, type VirtualMachine, type VMStatus } from './api'
 import { canAccessVMConsole } from './vmConsoleAccess'
 import { copyText } from './clipboard'
+import { FilterTabs, Inspector, KeyValues, KpiStrip, Mono, PageHeader, Section, StatusDot, type DotTone } from './ui'
 
 const dnsLabelPattern = /^(?=.{1,63}$)[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$/
-const statusDetails: Record<VMStatus, { label: string; color: 'default' | 'success' | 'warning' | 'error' }> = {
-  VM_STATUS_UNSPECIFIED: { label: 'Unknown', color: 'default' },
-  VM_STATUS_STOPPED: { label: 'Stopped', color: 'default' },
-  VM_STATUS_RUNNING: { label: 'Running', color: 'success' },
-  VM_STATUS_STOPPING: { label: 'Stopping', color: 'warning' },
-  VM_STATUS_ERROR: { label: 'Error', color: 'error' },
+const statusDetails: Record<VMStatus, { label: string; tone: DotTone }> = {
+  VM_STATUS_UNSPECIFIED: { label: 'Unknown', tone: 'off' },
+  VM_STATUS_STOPPED: { label: 'Stopped', tone: 'off' },
+  VM_STATUS_RUNNING: { label: 'Running', tone: 'ok' },
+  VM_STATUS_STOPPING: { label: 'Stopping', tone: 'warn' },
+  VM_STATUS_ERROR: { label: 'Error', tone: 'error' },
+}
+
+const wideOnly = { display: { xs: 'none', xl: 'table-cell' } } as const
+
+type StatusFilter = 'all' | 'running' | 'stopped' | 'error'
+
+function matchesFilter(vm: VirtualMachine, filter: StatusFilter): boolean {
+  switch (filter) {
+    case 'running':
+      return vm.status === 'VM_STATUS_RUNNING' || vm.status === 'VM_STATUS_STOPPING'
+    case 'stopped':
+      return vm.status === 'VM_STATUS_STOPPED'
+    case 'error':
+      return vm.status === 'VM_STATUS_ERROR' || Boolean(vm.last_error)
+    default:
+      return true
+  }
 }
 
 export default function VirtualMachinesPage({ refreshInterval }: { refreshInterval: number | null }) {
@@ -52,6 +72,9 @@ export default function VirtualMachinesPage({ refreshInterval }: { refreshInterv
   const [error, setError] = useState('')
   const [cloneSource, setCloneSource] = useState<VirtualMachine | null>(null)
   const [cloneName, setCloneName] = useState('')
+  const [filter, setFilter] = useState<StatusFilter>('all')
+  const [search, setSearch] = useState('')
+  const [selectedID, setSelectedID] = useState('')
   const trimmedCloneName = cloneName.trim()
   const cloneNameExists = virtualMachines.some((vm) => vm.name.toLowerCase() === trimmedCloneName.toLowerCase())
   const cloneNameValid = dnsLabelPattern.test(trimmedCloneName) && !cloneNameExists
@@ -123,80 +146,153 @@ export default function VirtualMachinesPage({ refreshInterval }: { refreshInterv
     }
   }
 
+  const visible = useMemo(() => {
+    const query = search.trim().toLowerCase()
+    return virtualMachines.filter((vm) =>
+      matchesFilter(vm, filter) &&
+      (!query || vm.name.toLowerCase().includes(query) || (vm.description ?? '').toLowerCase().includes(query) ||
+        (vm.nics ?? []).some((nic) => nic.mac_address.toLowerCase().includes(query) || (nic.addresses ?? []).some((address) => address.includes(query)))),
+    )
+  }, [virtualMachines, filter, search])
+  const selected = virtualMachines.find((vm) => vm.id === selectedID) ?? visible[0]
+
+  const running = virtualMachines.filter((vm) => vm.status === 'VM_STATUS_RUNNING')
+  const totalCPUs = virtualMachines.reduce((sum, vm) => sum + vm.cpus, 0)
+  const runningCPUs = running.reduce((sum, vm) => sum + vm.cpus, 0)
+  const totalMemory = virtualMachines.reduce((sum, vm) => sum + vm.memory_mib, 0)
+  const runningMemory = running.reduce((sum, vm) => sum + vm.memory_mib, 0)
+  const totalDisk = virtualMachines.reduce((sum, vm) => sum + diskTotal(vm), 0)
+  const diskCount = virtualMachines.reduce((sum, vm) => sum + (vm.disks ?? []).length, 0)
+  const bmcs = virtualMachines.filter((vm) => vm.ipmi?.enabled)
+  const listeningBMCs = bmcs.filter((vm) => vm.ipmi?.running)
+
   return (
-    <Box>
-      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ justifyContent: 'space-between', mb: 3.5 }}>
-        <Box>
-          <Typography variant="h4">Virtual machines</Typography>
-          <Typography color="text.secondary" sx={{ mt: 0.75 }}>Create and manage local QEMU/KVM workloads.</Typography>
-        </Box>
-        <Button component={Link} to="/compute/virtual-machines/new" variant="contained" startIcon={<AddRounded />} sx={{ alignSelf: { xs: 'stretch', sm: 'center' } }}>
-          Create virtual machine
-        </Button>
+    <>
+      <PageHeader
+        title="Virtual machines"
+        context={`${virtualMachines.length} guest${virtualMachines.length === 1 ? '' : 's'} on this host`}
+        actions={<Button component={Link} to="/compute/virtual-machines/new" variant="contained" color="primary" startIcon={<AddRounded />}>New virtual machine</Button>}
+      />
+      <KpiStrip
+        items={[
+          { label: 'Guests', value: running.length, unit: `running of ${virtualMachines.length}`, meter: virtualMachines.length ? running.length / virtualMachines.length : 0 },
+          { label: 'vCPU', value: totalCPUs, unit: 'allocated', detail: `${runningCPUs} in use by running guests` },
+          { label: 'Memory', value: formatMemory(totalMemory), detail: `${formatMemory(runningMemory)} in use by running guests` },
+          { label: 'Disks', value: totalDisk, unit: 'GiB', detail: `${diskCount} virtual disk${diskCount === 1 ? '' : 's'}` },
+          { label: 'Virtual BMCs', value: bmcs.length, unit: 'enabled', detail: bmcs.length ? `${listeningBMCs.length} listening` : 'IPMI is off for every guest' },
+        ]}
+      />
+
+      <Stack direction="row" spacing={1.5} sx={{ px: 2.5, py: 1.25, alignItems: 'center', flexWrap: 'wrap', rowGap: 1, borderBottom: 1, borderColor: 'divider' }}>
+        <FilterTabs
+          value={filter}
+          onChange={setFilter}
+          options={[
+            { value: 'all', label: 'All', count: virtualMachines.length },
+            { value: 'running', label: 'Running', count: virtualMachines.filter((vm) => matchesFilter(vm, 'running')).length },
+            { value: 'stopped', label: 'Stopped', count: virtualMachines.filter((vm) => matchesFilter(vm, 'stopped')).length },
+            { value: 'error', label: 'Errors', count: virtualMachines.filter((vm) => matchesFilter(vm, 'error')).length },
+          ]}
+        />
+        <TextField
+          placeholder="Filter by name, MAC or address"
+          value={search}
+          onChange={(event) => setSearch(event.target.value)}
+          sx={{ ml: 'auto', width: { xs: '100%', sm: 260 } }}
+          slotProps={{
+            htmlInput: { 'aria-label': 'Filter virtual machines' },
+            input: { startAdornment: <InputAdornment position="start"><SearchRounded sx={{ fontSize: 16 }} /></InputAdornment> },
+          }}
+        />
       </Stack>
 
-      {error && <Alert severity="error" onClose={() => setError('')} sx={{ mb: 2.5 }}>{error}</Alert>}
+      {error && <Alert severity="error" onClose={() => setError('')} sx={{ mx: 2.5, mt: 1.5 }}>{error}</Alert>}
 
-      <TableContainer sx={{ border: 1, borderColor: 'divider', borderRadius: 2, bgcolor: 'background.paper' }}>
-        <Table>
-          <TableHead><TableRow><TableCell>Name</TableCell><TableCell>Status</TableCell><TableCell>Resources</TableCell><TableCell>Network</TableCell><TableCell>Media</TableCell><TableCell align="right">Actions</TableCell></TableRow></TableHead>
-          <TableBody>
-            {virtualMachines.map((vm) => {
-              const running = vm.status === 'VM_STATUS_RUNNING'
-              const stopping = vm.status === 'VM_STATUS_STOPPING'
-              const busy = busyID === vm.id
-              const status = statusDetails[vm.status] ?? statusDetails.VM_STATUS_UNSPECIFIED
-              const disks = vm.disks ?? []
-              const cdroms = vm.cdroms ?? []
-              const nics = vm.nics ?? []
-              return (
-                <TableRow key={vm.id} hover>
-                  <TableCell>
-                    <Typography sx={{ fontWeight: 650 }}>{vm.name}</Typography>
-                    {vm.description && <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>{vm.description}</Typography>}
-                    {vm.last_error && <Typography variant="caption" color="error">{vm.last_error}</Typography>}
-                  </TableCell>
-                  <TableCell><Chip size="small" label={status.label} color={status.color} /></TableCell>
-                  <TableCell>{vm.cpus} vCPU · {formatMemory(vm.memory_mib)} · {disks.length} disk{disks.length === 1 ? '' : 's'}</TableCell>
-                  <TableCell>
-                    {nics.length === 0 && <Typography variant="body2" color="text.secondary">No network interfaces</Typography>}
-                    {nics.map((nic) => (
-                      <Box key={nic.id} sx={{ mb: 0.5 }}>
-                        <Typography variant="body2">{nic.mode === 'NETWORK_MODE_BRIDGE' ? `Bridge (${nic.bridge_name || 'missing'})` : 'NAT'}</Typography>
-                        <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>{nic.mac_address}</Typography>
-                        {(nic.addresses ?? []).map((ipAddress) => (
-                          <Stack key={ipAddress} direction="row" spacing={0.25} sx={{ alignItems: 'center', mt: 0.25 }}>
-                            <Typography variant="caption" sx={{ fontFamily: 'monospace', fontVariantNumeric: 'tabular-nums', width: '15ch', whiteSpace: 'nowrap' }}>{ipAddress}</Typography>
-                            <Tooltip title="Copy IP address"><IconButton size="small" aria-label={`Copy IP address ${ipAddress}`} onClick={() => void copyIPAddress(ipAddress)}><ContentCopyRounded fontSize="inherit" /></IconButton></Tooltip>
-                          </Stack>
-                        ))}
-                      </Box>
-                    ))}
-                    {vm.ipmi?.enabled && <Typography variant="caption" sx={{ display: 'block' }} color={vm.ipmi.running ? 'success.main' : 'error.main'}>IPMI {vm.ipmi.address}:{vm.ipmi.port || 623}{vm.ipmi.running ? '' : ` · ${vm.ipmi.last_error || 'not listening'}`}</Typography>}
-                  </TableCell>
-                  <TableCell>
-                    {disks.length === 0 && cdroms.length === 0 && <Typography variant="body2" color="text.secondary">No media</Typography>}
-                    {disks.map((disk, index) => <Typography key={disk.id} variant="body2">{index === 0 ? 'Boot disk' : 'Disk'} {disk.size_gib} GiB{disk.source_image ? ` · ${disk.source_image}` : ''}</Typography>)}
-                    {cdroms.map((cdrom) => <Typography key={cdrom.id} variant="body2" color="text.secondary">CD-ROM · {cdrom.iso_name || 'empty'}</Typography>)}
-                  </TableCell>
-                  <TableCell align="right">
-                    <Stack direction="row" spacing={0.5} sx={{ justifyContent: 'flex-end' }}>
-                      <Button component={Link} to={`/compute/virtual-machines/${vm.id}/settings`} size="small" startIcon={<SettingsRounded />} disabled={busy}>Settings</Button>
-                      {canAccessVMConsole(vm.status) && <Button component={Link} to={`/compute/virtual-machines/${vm.id}/console`} size="small" startIcon={<DesktopWindowsRounded />}>Console</Button>}
-                      {vm.status === 'VM_STATUS_STOPPED' && <Button size="small" startIcon={<ContentCopyRounded />} disabled={busy} onClick={() => openClone(vm)}>Clone</Button>}
-                      {!running && !stopping && <Button size="small" startIcon={<PlayArrowRounded />} disabled={busy} onClick={() => void runOperation(vm.id, () => startVM(vm.id))}>Start</Button>}
-                      {running && <Button size="small" startIcon={<PowerSettingsNewRounded />} disabled={busy} onClick={() => void runOperation(vm.id, () => stopVM(vm.id))}>Shut down</Button>}
-                      {(running || stopping) && <Button size="small" color="error" startIcon={<StopRounded />} disabled={busy} onClick={() => void runOperation(vm.id, () => stopVM(vm.id, true))}>Force stop</Button>}
-                      {!running && !stopping && <Button size="small" color="error" startIcon={<DeleteOutlineRounded />} disabled={busy} onClick={() => void removeVM(vm)}>Delete</Button>}
-                    </Stack>
+      <Box sx={{ display: 'flex', flexDirection: { xs: 'column', lg: 'row' }, flex: 1, minHeight: 0 }}>
+        <TableContainer sx={{ flex: 1, minWidth: 0, borderRadius: 0 }}>
+          <Table className="dense">
+            <TableHead>
+              <TableRow>
+                <TableCell sx={{ pl: 2.5 }}>Guest</TableCell>
+                <TableCell>Status</TableCell>
+                <TableCell sx={wideOnly}>Firmware</TableCell>
+                <TableCell align="right">vCPU</TableCell>
+                <TableCell align="right">Memory</TableCell>
+                <TableCell align="right">Disk</TableCell>
+                <TableCell>Network</TableCell>
+                <TableCell>Address</TableCell>
+                <TableCell>IPMI</TableCell>
+              </TableRow>
+            </TableHead>
+            <TableBody>
+              {visible.map((vm) => {
+                const status = statusDetails[vm.status] ?? statusDetails.VM_STATUS_UNSPECIFIED
+                const nics = vm.nics ?? []
+                const address = nics.flatMap((nic) => nic.addresses ?? [])[0]
+                return (
+                  <TableRow
+                    key={vm.id}
+                    hover
+                    selected={selected?.id === vm.id}
+                    onClick={() => setSelectedID(vm.id)}
+                    sx={{ cursor: 'pointer' }}
+                  >
+                    <TableCell sx={{ pl: 2.5, maxWidth: 240, overflow: 'hidden', textOverflow: 'ellipsis' }} title={vm.description || undefined}>
+                      <Mono sx={{ fontWeight: 500 }}>{vm.name}</Mono>
+                      {vm.description && <Typography component="span" sx={{ fontSize: 12, color: 'text.secondary', ml: 1 }}>{vm.description}</Typography>}
+                    </TableCell>
+                    <TableCell><StatusDot tone={vm.last_error ? 'error' : status.tone} label={status.label} /></TableCell>
+                    <TableCell sx={[wideOnly, { color: 'text.secondary' }]}>{firmwareLabel(vm)}</TableCell>
+                    <TableCell align="right">{vm.cpus}</TableCell>
+                    <TableCell align="right">{formatMemory(vm.memory_mib)}</TableCell>
+                    <TableCell align="right">{diskTotal(vm) ? `${diskTotal(vm)} GiB` : '—'}</TableCell>
+                    <TableCell>
+                      {nics.length === 0 ? <Box component="span" sx={{ color: 'text.secondary' }}>None</Box> : nics.map((nic, index) => (
+                        <Box component="span" key={nic.id}>
+                          {index > 0 && ', '}
+                          {nic.mode === 'NETWORK_MODE_BRIDGE' ? <Mono>{nic.bridge_name || 'missing'}</Mono> : 'User NAT'}
+                        </Box>
+                      ))}
+                    </TableCell>
+                    <TableCell>{address ? <Mono>{address}</Mono> : <Box component="span" sx={{ color: 'text.secondary' }}>—</Box>}</TableCell>
+                    <TableCell>
+                      {vm.ipmi?.enabled
+                        ? <StatusDot tone={vm.ipmi.running ? 'ok' : 'error'} label={vm.ipmi.running ? 'Listening' : 'Down'} />
+                        : <Box component="span" sx={{ color: 'text.secondary' }}>Off</Box>}
+                    </TableCell>
+                  </TableRow>
+                )
+              })}
+              {!loading && virtualMachines.length === 0 && (
+                <TableRow>
+                  <TableCell colSpan={9} align="center" sx={{ py: 8, height: 'auto' }}>
+                    <DnsOutlined sx={{ fontSize: 28, color: 'text.disabled' }} />
+                    <Typography sx={{ fontSize: 13, mt: 1 }}>No virtual machines yet</Typography>
+                    <Typography variant="body2" color="text.secondary">Create one from an installer ISO or a cloud image.</Typography>
                   </TableCell>
                 </TableRow>
-              )
-            })}
-            {!loading && virtualMachines.length === 0 && <TableRow><TableCell colSpan={6} align="center" sx={{ py: 8 }}><DesktopWindowsRounded color="disabled" sx={{ fontSize: 44 }} /><Typography variant="h6" sx={{ mt: 1 }}>No virtual machines yet</Typography><Typography color="text.secondary">Create a VM from an installer or cloud image.</Typography></TableCell></TableRow>}
-          </TableBody>
-        </Table>
-      </TableContainer>
+              )}
+              {!loading && virtualMachines.length > 0 && visible.length === 0 && (
+                <TableRow>
+                  <TableCell colSpan={9} align="center" sx={{ py: 5, height: 'auto', color: 'text.secondary' }}>No guests match this filter.</TableCell>
+                </TableRow>
+              )}
+            </TableBody>
+          </Table>
+        </TableContainer>
+
+        {selected && (
+          <VMInspector
+            vm={selected}
+            busy={busyID === selected.id}
+            onStart={() => void runOperation(selected.id, () => startVM(selected.id))}
+            onStop={(force) => void runOperation(selected.id, () => stopVM(selected.id, force))}
+            onClone={() => openClone(selected)}
+            onDelete={() => void removeVM(selected)}
+            onCopy={(address) => void copyIPAddress(address)}
+          />
+        )}
+      </Box>
 
       <Dialog open={Boolean(cloneSource)} onClose={cloneBusy ? undefined : () => setCloneSource(null)} fullWidth maxWidth="sm">
         <DialogTitle>Clone {cloneSource?.name}</DialogTitle>
@@ -217,10 +313,10 @@ export default function VirtualMachinesPage({ refreshInterval }: { refreshInterv
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setCloneSource(null)} disabled={cloneBusy}>Cancel</Button>
-          <Button variant="contained" onClick={() => void submitClone()} disabled={cloneBusy || !cloneNameValid}>{cloneBusy ? 'Cloning…' : 'Clone'}</Button>
+          <Button variant="contained" color="primary" onClick={() => void submitClone()} disabled={cloneBusy || !cloneNameValid}>{cloneBusy ? 'Cloning…' : 'Clone'}</Button>
         </DialogActions>
       </Dialog>
-    </Box>
+    </>
   )
 }
 
@@ -235,5 +331,135 @@ function suggestCloneName(sourceName: string, virtualMachines: VirtualMachine[])
 }
 
 function formatMemory(memoryMiB: number): string {
-  return memoryMiB >= 1024 ? `${memoryMiB / 1024} GiB` : `${memoryMiB} MiB`
+  if (memoryMiB < 1024) return `${memoryMiB} MiB`
+  const gib = memoryMiB / 1024
+  return `${Number.isInteger(gib) ? gib : gib.toFixed(1)} GiB`
+}
+
+interface VMInspectorProps {
+  vm: VirtualMachine
+  busy: boolean
+  onStart: () => void
+  onStop: (force: boolean) => void
+  onClone: () => void
+  onDelete: () => void
+  onCopy: (address: string) => void
+}
+
+function VMInspector({ vm, busy, onStart, onStop, onClone, onDelete, onCopy }: VMInspectorProps) {
+  const running = vm.status === 'VM_STATUS_RUNNING'
+  const stopping = vm.status === 'VM_STATUS_STOPPING'
+  const status = statusDetails[vm.status] ?? statusDetails.VM_STATUS_UNSPECIFIED
+  const disks = vm.disks ?? []
+  const cdroms = vm.cdroms ?? []
+  const nics = vm.nics ?? []
+
+  return (
+    <Inspector>
+      <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+        <Mono sx={{ fontSize: 15, fontWeight: 600 }}>{vm.name}</Mono>
+        <Box sx={{ ml: 'auto', fontSize: 12.5 }}><StatusDot tone={status.tone} label={status.label} /></Box>
+      </Stack>
+      {vm.description && <Typography variant="body2" color="text.secondary" sx={{ mt: 0.25 }}>{vm.description}</Typography>}
+
+      <Stack direction="row" spacing={0.75} sx={{ mt: 1.75, flexWrap: 'wrap', rowGap: 0.75 }}>
+        {canAccessVMConsole(vm.status) && <Button component={Link} to={`/compute/virtual-machines/${vm.id}/console`} variant="contained" color="primary" startIcon={<TerminalRounded />}>Console</Button>}
+        {!running && !stopping && <Button startIcon={<PlayArrowRounded />} disabled={busy} onClick={onStart}>Start</Button>}
+        {running && <Button startIcon={<PowerSettingsNewRounded />} disabled={busy} onClick={() => onStop(false)}>Shut down</Button>}
+        {(running || stopping) && <Button color="error" startIcon={<StopRounded />} disabled={busy} onClick={() => onStop(true)}>Force stop</Button>}
+        <Button component={Link} to={`/compute/virtual-machines/${vm.id}/settings`} startIcon={<SettingsOutlined />} disabled={busy}>Settings</Button>
+        {vm.status === 'VM_STATUS_STOPPED' && <Button startIcon={<ContentCopyOutlined />} disabled={busy} onClick={onClone}>Clone</Button>}
+        {!running && !stopping && <Button color="error" startIcon={<DeleteOutlineRounded />} disabled={busy} onClick={onDelete}>Delete</Button>}
+      </Stack>
+
+      {vm.last_error && <Alert severity="error" sx={{ mt: 1.75 }}>{vm.last_error}</Alert>}
+
+      <Box sx={{ mt: 2 }}>
+        <KeyValues
+          rows={[
+            ['Resources', `${vm.cpus} vCPU · ${formatMemory(vm.memory_mib)}`],
+            ['Firmware', firmwareLabel(vm)],
+            ['Cloud-init', vm.cloud_init?.enabled ? 'NoCloud seed attached' : 'Off'],
+            ['Created', formatDate(vm.created_at)],
+            ['ID', <Mono muted>{vm.id}</Mono>],
+          ]}
+        />
+      </Box>
+
+      <Section title="Storage">
+        {disks.length === 0 && cdroms.length === 0 && <Typography variant="body2" color="text.secondary">No disks or CD-ROM drives</Typography>}
+        <Stack spacing={0.5}>
+          {disks.map((disk, index) => (
+            <DeviceLine key={disk.id} label={index === 0 ? 'Boot disk' : `Disk ${index}`} value={`${disk.size_gib} GiB`} detail={disk.source_image && <Mono muted>{disk.source_image}</Mono>} />
+          ))}
+          {cdroms.map((cdrom, index) => (
+            <DeviceLine key={cdrom.id} label={`CD-ROM ${index}`} value={cdrom.iso_name ? <Mono>{cdrom.iso_name}</Mono> : <Box component="span" sx={{ color: 'text.secondary' }}>Empty</Box>} />
+          ))}
+        </Stack>
+      </Section>
+
+      <Section title="Network">
+        {nics.length === 0 && <Typography variant="body2" color="text.secondary">No network interfaces</Typography>}
+        <Stack spacing={0.75}>
+          {nics.map((nic, index) => (
+            <Box key={nic.id} sx={(theme) => ({ border: `1px solid ${theme.tokens.border}`, borderRadius: '7px', px: 1.5, py: 1 })}>
+              <Stack direction="row" spacing={1} sx={{ alignItems: 'baseline', fontSize: 12.5 }}>
+                <Box component="span" sx={{ color: 'text.secondary' }}>net{index}</Box>
+                <Box component="span">{nic.mode === 'NETWORK_MODE_BRIDGE' ? <>Bridge <Mono>{nic.bridge_name || 'missing'}</Mono></> : 'User NAT'}</Box>
+                <Mono muted sx={{ ml: 'auto', fontSize: 11.5 }}>{nic.mac_address}</Mono>
+              </Stack>
+              {(nic.addresses ?? []).map((address) => (
+                <Stack key={address} direction="row" spacing={0.5} sx={{ alignItems: 'center', mt: 0.5 }}>
+                  <Mono>{address}</Mono>
+                  <Tooltip title="Copy IP address">
+                    <IconButton aria-label={`Copy IP address ${address}`} onClick={() => onCopy(address)} sx={{ p: 0.25, '& svg': { fontSize: 13 } }}>
+                      <ContentCopyOutlined />
+                    </IconButton>
+                  </Tooltip>
+                </Stack>
+              ))}
+            </Box>
+          ))}
+        </Stack>
+      </Section>
+
+      {vm.ipmi?.enabled && (
+        <Section title="Virtual BMC">
+          <KeyValues
+            rows={[
+              ['State', <StatusDot tone={vm.ipmi.running ? 'ok' : 'error'} label={vm.ipmi.running ? 'Listening' : vm.ipmi.last_error || 'Not listening'} />],
+              ['Endpoint', <Mono>{vm.ipmi.address}:{vm.ipmi.port || 623}</Mono>],
+              ...(vm.ipmi.bridge_name ? [['Bridge', <Mono>{vm.ipmi.bridge_name}</Mono>] as [string, ReactNode]] : []),
+              ...(vm.ipmi.username ? [['User', <Mono>{vm.ipmi.username}</Mono>] as [string, ReactNode]] : []),
+            ]}
+          />
+        </Section>
+      )}
+    </Inspector>
+  )
+}
+
+function DeviceLine({ label, value, detail }: { label: string; value: ReactNode; detail?: ReactNode }) {
+  return (
+    <Box sx={{ display: 'grid', gridTemplateColumns: '84px 1fr', columnGap: 1, fontSize: 12.5, py: 0.25 }}>
+      <Box sx={{ color: 'text.secondary' }}>{label}</Box>
+      <Box sx={{ minWidth: 0 }}>
+        {value}
+        {detail && <Box sx={{ fontSize: 11.5, overflowWrap: 'anywhere' }}>{detail}</Box>}
+      </Box>
+    </Box>
+  )
+}
+
+function diskTotal(vm: VirtualMachine): number {
+  return (vm.disks ?? []).reduce((sum, disk) => sum + disk.size_gib, 0)
+}
+
+function firmwareLabel(vm: VirtualMachine): string {
+  return vm.firmware === 'VM_FIRMWARE_BIOS' ? 'BIOS' : vm.firmware === 'VM_FIRMWARE_UEFI' ? 'UEFI' : 'Automatic'
+}
+
+function formatDate(value: string): string {
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? '—' : date.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 }
