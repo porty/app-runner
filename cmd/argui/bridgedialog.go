@@ -133,7 +133,7 @@ func (d *bridgeDialog) buildServices() *qt6.QWidget {
 	d.cidr.SetFont(monospaceFont())
 	d.cidr.SetMaximumWidth(220)
 	form.AddRow3("IPv4 range (CIDR):", d.cidr.QWidget)
-	form.AddRow3("", hint("The bridge uses .1; dynamic leases begin at .50, leaving earlier addresses for static reservations.").QWidget)
+	form.AddRow3("", hint("The bridge uses the first host address of the range (.1 in a /24). With App Runner DHCP, dynamic leases begin at host offset 50, leaving earlier addresses for static reservations.").QWidget)
 	d.nat = qt6.NewQCheckBox3("Enable NAT and outbound routing for this range")
 	form.AddRow3("", d.nat.QWidget)
 	layout.AddLayout(form.QLayout)

@@ -36,6 +36,7 @@ import {
   type NetworkBridge,
   type NetworkingStatus,
 } from './api'
+import { gatewayAddress } from './subnet'
 
 const dnsLabelPattern = /^(?=.{1,63}$)[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$/
 
@@ -65,6 +66,9 @@ export default function BridgeSettingsPage({ refreshInterval }: { refreshInterva
   const { bridgeName = '' } = useParams()
   const [status, setStatus] = useState<NetworkingStatus | null>(null)
   const [error, setError] = useState('')
+  // Kept apart from error so a failed background refresh never replaces
+  // an operation error the user has not dismissed.
+  const [loadError, setLoadError] = useState('')
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const [description, setDescription] = useState('')
@@ -89,8 +93,9 @@ export default function BridgeSettingsPage({ refreshInterval }: { refreshInterva
     if (showLoading) setLoading(true)
     try {
       setStatus(await getNetworkingStatus())
+      setLoadError('')
     } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : 'Unable to load bridge settings')
+      setLoadError(requestError instanceof Error ? requestError.message : 'Unable to load bridge settings')
     } finally {
       if (showLoading) setLoading(false)
     }
@@ -163,6 +168,7 @@ export default function BridgeSettingsPage({ refreshInterval }: { refreshInterva
         <Button component={Link} to="/configuration/networking">Back to networking</Button>
       </Stack>
       {error && <Alert severity="error" onClose={() => setError('')} sx={{ mb: 2.5 }}>{error}</Alert>}
+      {loadError && <Alert severity="warning" sx={{ mb: 2.5 }}>Unable to refresh bridge settings: {loadError}</Alert>}
       {runningWorkloads && <Alert severity="warning" sx={{ mb: 2.5 }}>Network service settings are locked while workloads are running. The bridge description can still be changed.</Alert>}
 
       <Card variant="outlined" sx={{ p: { xs: 2, sm: 3 }, mb: 3 }}>
@@ -179,7 +185,9 @@ export default function BridgeSettingsPage({ refreshInterval }: { refreshInterva
             setGatewayOnly(event.target.checked)
             if (event.target.checked) { setEnabled(false); setDNSEnabled(false); setAutoDNS(false) } else if (!enabled) setNATEnabled(false)
           }} />} label="Gateway only: assign the bridge address without App Runner DHCP (an external DHCP server serves this bridge)" />
-          <TextField fullWidth label="IPv4 range (CIDR)" value={cidr} onChange={(event) => setCIDR(event.target.value)} disabled={!(enabled || gatewayOnly) || runningWorkloads} helperText={gatewayOnly ? 'The bridge uses .1 as the gateway; the external DHCP server allocates the rest of the range.' : 'The bridge uses .1; dynamic leases begin at .50, leaving earlier addresses for static reservations.'} />
+          <TextField fullWidth label="IPv4 range (CIDR)" value={cidr} onChange={(event) => setCIDR(event.target.value)} disabled={!(enabled || gatewayOnly) || runningWorkloads} helperText={gatewayOnly
+            ? `The bridge uses ${gatewayAddress(cidr) || 'the first host address'} as the gateway; the external DHCP server allocates the rest of the range.`
+            : `The bridge uses ${gatewayAddress(cidr) || 'the first host address'}; dynamic leases begin at host offset 50, leaving earlier addresses for static reservations.`} />
           <FormControlLabel control={<Checkbox checked={natEnabled} disabled={!(enabled || gatewayOnly) || runningWorkloads} onChange={(event) => setNATEnabled(event.target.checked)} />} label="Enable NAT and outbound routing for this range" />
           <Divider />
           <FormControlLabel control={<Checkbox checked={dnsEnabled} disabled={!enabled || runningWorkloads} onChange={(event) => { setDNSEnabled(event.target.checked); if (!event.target.checked) setAutoDNS(false) }} />} label="Enable managed DNS for this bridge" />
