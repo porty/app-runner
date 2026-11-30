@@ -1,9 +1,12 @@
 package dhcp
 
 import (
+	"encoding/json"
 	"errors"
 	"net"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -682,6 +685,66 @@ func TestGatewayOnlyStatusPrefixAndLifecycle(t *testing.T) {
 	}
 	if status := reloaded.Status("prov0"); !status.GatewayOnly || status.Enabled || status.CIDR != "172.22.0.0/24" {
 		t.Fatalf("gateway-only mode did not persist: %#v", status)
+	}
+}
+
+// A release that predates gateway-only mode reads only "enabled" and treats
+// it as "serve DHCP", so a gateway-only bridge must be stored with
+// enabled=false or a rollback would start a DHCP server beside Ironic's.
+func TestGatewayOnlyStateIsSafeForLegacyReaders(t *testing.T) {
+	directory := t.TempDir()
+	manager, err := NewManager(directory, &fakeDHCPBridgeProvider{}, newFakeBridgeNATController(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.Configure("prov0", false, true, "172.22.0.0/24", true, dns.Config{}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.Configure("br0", true, false, "192.168.100.0/24", false, dns.Config{}, ""); err != nil {
+		t.Fatal(err)
+	}
+	contents, err := os.ReadFile(filepath.Join(directory, "dhcp.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var legacy struct {
+		Bridges map[string]struct {
+			Enabled bool   `json:"enabled"`
+			CIDR    string `json:"cidr"`
+		} `json:"bridges"`
+	}
+	if err := json.Unmarshal(contents, &legacy); err != nil {
+		t.Fatal(err)
+	}
+	if legacy.Bridges["prov0"].Enabled {
+		t.Fatalf("a gateway-only bridge was persisted as enabled: %s", contents)
+	}
+	if !legacy.Bridges["br0"].Enabled || legacy.Bridges["br0"].CIDR != "192.168.100.0/24" {
+		t.Fatalf("a managed DHCP bridge was not persisted as enabled: %s", contents)
+	}
+}
+
+func TestLoadBridgeConfigEncodings(t *testing.T) {
+	for _, test := range []struct {
+		name                 string
+		stored               string
+		enabled, gatewayOnly bool
+	}{
+		{name: "managed DHCP", stored: `{"enabled":true,"cidr":"10.0.0.0/24"}`, enabled: true},
+		{name: "disabled", stored: `{"enabled":false,"cidr":"10.0.0.0/24"}`},
+		{name: "gateway only", stored: `{"enabled":false,"gateway_only":true,"cidr":"10.0.0.0/24"}`, enabled: true, gatewayOnly: true},
+		// Written by pre-release builds of gateway-only mode.
+		{name: "gateway only with enabled", stored: `{"enabled":true,"gateway_only":true,"cidr":"10.0.0.0/24"}`, enabled: true, gatewayOnly: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var config BridgeConfig
+			if err := json.Unmarshal([]byte(test.stored), &config); err != nil {
+				t.Fatal(err)
+			}
+			if config.Enabled != test.enabled || config.GatewayOnly != test.gatewayOnly || config.CIDR != "10.0.0.0/24" {
+				t.Fatalf("decoded %#v", config)
+			}
+		})
 	}
 }
 

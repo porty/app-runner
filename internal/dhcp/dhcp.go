@@ -41,13 +41,47 @@ const (
 // Enabled means App Runner manages the bridge's subnet at all; GatewayOnly
 // narrows that to assigning the gateway address and optional NAT while an
 // external DHCP server, such as Ironic's dnsmasq, serves the bridge.
+//
+// On disk, "enabled" keeps its original meaning of "App Runner serves DHCP",
+// so a gateway-only bridge is written as enabled=false, gateway_only=true.
+// Releases that predate gateway-only mode ignore the unknown field and leave
+// the bridge unmanaged instead of starting a second DHCP server beside the
+// external one.
 type BridgeConfig struct {
+	Enabled     bool
+	GatewayOnly bool
+	CIDR        string
+	NAT         bool
+	DNS         dns.Config
+	HTTPBootURL string
+}
+
+type persistedBridgeConfig struct {
 	Enabled     bool       `json:"enabled"`
 	GatewayOnly bool       `json:"gateway_only,omitempty"`
 	CIDR        string     `json:"cidr"`
 	NAT         bool       `json:"nat,omitempty"`
 	DNS         dns.Config `json:"dns,omitempty"`
 	HTTPBootURL string     `json:"http_boot_url,omitempty"`
+}
+
+func (c BridgeConfig) MarshalJSON() ([]byte, error) {
+	return json.Marshal(persistedBridgeConfig{
+		Enabled: c.Enabled && !c.GatewayOnly, GatewayOnly: c.GatewayOnly,
+		CIDR: c.CIDR, NAT: c.NAT, DNS: c.DNS, HTTPBootURL: c.HTTPBootURL,
+	})
+}
+
+func (c *BridgeConfig) UnmarshalJSON(contents []byte) error {
+	var persisted persistedBridgeConfig
+	if err := json.Unmarshal(contents, &persisted); err != nil {
+		return err
+	}
+	*c = BridgeConfig{
+		Enabled: persisted.Enabled || persisted.GatewayOnly, GatewayOnly: persisted.GatewayOnly,
+		CIDR: persisted.CIDR, NAT: persisted.NAT, DNS: persisted.DNS, HTTPBootURL: persisted.HTTPBootURL,
+	}
+	return nil
 }
 
 type Lease struct {
