@@ -182,7 +182,7 @@ func (c Config) CloudInitISOPath(id string) string {
 }
 
 // SerialLogPath is the append-only log of a VM's serial output for its
-// current run; the previous run is kept alongside with a .1 suffix. It is
+// current run; earlier logs are kept alongside with .1 to .3 suffixes. It is
 // application state, so it survives restarts and is removed with the VM.
 func (c Config) SerialLogPath(id string) string {
 	return filepath.Join(c.VMStateDir(id), "serial.log")

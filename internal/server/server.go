@@ -64,8 +64,9 @@ func Run(args []string, frontend fs.FS) error {
 	}
 	serialConsoles := serialconsole.New(settings.SerialSocketPath, settings.SerialLogPath)
 	defer serialConsoles.Close()
+	hypervisor := qemu.New(settings, serialConsoles)
 	machines, err := vm.NewManager(vm.ManagerOptions{
-		Settings: settings, Store: vm.NewJSONStore(settings.StateDir), Hypervisor: qemu.New(settings, serialConsoles),
+		Settings: settings, Store: vm.NewJSONStore(settings.StateDir), Hypervisor: hypervisor,
 		Capabilities: capabilities, BridgeCapability: linuxNetwork.BridgeCapability, Addresses: dhcpService.Addresses,
 		NetworkLifecycle: dhcpService,
 	})
@@ -84,7 +85,8 @@ func Run(args []string, frontend fs.FS) error {
 	}
 	for _, machine := range vms {
 		if machine.Status == vm.StatusRunning || machine.Status == vm.StatusStopping {
-			if err := serialConsoles.Resume(machine.ID); err != nil {
+			alive := func() bool { return hypervisor.IsRunning(machine) }
+			if err := serialConsoles.Resume(machine.ID, alive); err != nil {
 				slog.Warn("restore serial console", "vm", machine.Name, "error", err)
 			}
 		}

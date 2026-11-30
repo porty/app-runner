@@ -90,7 +90,7 @@ The Go code is split into packages under `internal/` along those boundaries: `vm
 
 **Rationale:** Server-oriented Linux images frequently use a serial console before networking is available. A broker captures early boot output and prevents competing clients from interleaving input, while keeping terminal emulation in the web and desktop clients. The stream remains a direct HTTP endpoint because a long-lived duplex byte stream is unsuitable for a unary Twirp RPC.
 
-**Consequences:** Serial terminal dimensions are not negotiated with the guest, the replayed in-memory transcript is lost when App Runner restarts (the log file keeps the current and previous run instead), and only one client may interact with a VM's serial console at a time. Logging is best effort and never prevents console access.
+**Consequences:** Serial terminal dimensions are not negotiated with the guest, the replayed in-memory transcript is lost when App Runner restarts (the log files keep the current run and the three before it instead, rotating at 16 MiB each), and only one client may interact with a VM's serial console at a time. Logging is best effort, runs off the console path, and never prevents or slows console access.
 
 ## Virtual IPMI is an interoperability edge
 

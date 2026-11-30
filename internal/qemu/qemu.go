@@ -81,6 +81,10 @@ func (q *Hypervisor) Start(machine vm.VirtualMachine, onExit func(int, error)) (
 		}
 	}
 
+	// A console session can outlive its QEMU process when App Runner
+	// resumed it after a restart; end it so it cannot connect to the new
+	// process's socket before the new session does.
+	q.serial.Stop(machine.ID)
 	command := exec.Command(q.settings.QEMUBinary, q.arguments(machine)...)
 	command.Stdout = os.Stdout
 	command.Stderr = os.Stderr

@@ -44,30 +44,43 @@ func New(socketPath, logPath func(string) string) *Hub {
 }
 
 // Start connects to the QEMU serial socket of a VM that has just been
-// started and begins capturing output. The previous run's log is kept as
-// LOG.1 and a new log is started. It is idempotent for a VM whose session
-// is already running.
+// started and begins capturing output. Once connected, the earlier logs are
+// shifted to LOG.1 and up and a new log is started; a start that never
+// connects leaves them untouched. Any session left from an earlier process
+// of the VM is closed first.
 func (h *Hub) Start(id string) error {
-	return h.start(id, true)
+	return h.start(id, true, nil)
 }
 
 // Resume reconnects to a VM that kept running while App Runner restarted,
-// appending to its existing log rather than starting a new one.
-func (h *Hub) Resume(id string) error {
-	return h.start(id, false)
+// appending to its existing log rather than starting a new one. App Runner
+// does not own a resumed QEMU process, so alive, when not nil, is consulted
+// whenever the connection drops: once it reports the process gone, the
+// session ends instead of waiting for a socket that will not return.
+func (h *Hub) Resume(id string, alive func() bool) error {
+	return h.start(id, false, alive)
 }
 
-func (h *Hub) start(id string, newRun bool) error {
+func (h *Hub) start(id string, newRun bool, alive func() bool) error {
 	h.mu.Lock()
-	if _, ok := h.sessions[id]; ok {
+	previous := h.sessions[id]
+	if previous != nil && !newRun {
 		h.mu.Unlock()
 		return nil
 	}
-	s := &session{historyLimit: h.historyBytes, stop: make(chan struct{})}
+	s := &session{historyLimit: h.historyBytes, stop: make(chan struct{}), alive: alive}
+	s.forget = func() {
+		h.mu.Lock()
+		if h.sessions[id] == s {
+			delete(h.sessions, id)
+		}
+		h.mu.Unlock()
+		s.close()
+	}
 	h.sessions[id] = s
 	h.mu.Unlock()
-	if h.logPath != nil {
-		s.setLog(openLog(h.logPath(id), newRun))
+	if previous != nil {
+		previous.close()
 	}
 
 	connection, err := dialUntil(h.socketPath(id), h.dialTimeout, s.stop)
@@ -88,6 +101,11 @@ func (h *Hub) start(id string, newRun bool) error {
 		}
 		h.mu.Unlock()
 		return ErrNotConnected
+	}
+	// Open the log only now, so a start whose QEMU never came up does not
+	// rotate away the log of the run being investigated.
+	if h.logPath != nil {
+		s.setLog(openLog(h.logPath(id), newRun))
 	}
 	go s.run(connection, h.socketPath(id))
 	return nil
@@ -163,6 +181,20 @@ type session struct {
 	log          *logFile
 	stop         chan struct{}
 	stopOnce     sync.Once
+	// alive, when set, reports whether the VM's QEMU process still exists;
+	// forget removes the session from its hub and closes it.
+	alive  func() bool
+	forget func()
+}
+
+// processGone reports, for a session that can check, that its QEMU process
+// has exited, in which case the session has been ended.
+func (s *session) processGone() bool {
+	if s.alive == nil || s.alive() {
+		return false
+	}
+	s.forget()
+	return true
 }
 
 func (s *session) setUpstream(connection net.Conn) bool {
@@ -211,6 +243,9 @@ func (s *session) run(connection net.Conn, socketPath string) {
 		default:
 		}
 		for {
+			if s.processGone() {
+				return
+			}
 			next, err := dialUntil(socketPath, defaultDialTimeout, s.stop)
 			if err == nil {
 				if !s.setUpstream(next) {
