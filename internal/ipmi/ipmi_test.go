@@ -2,13 +2,19 @@ package ipmi
 
 import (
 	"context"
+	"net"
 	"net/netip"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/bougou/go-ipmi/pkg/bmc"
+	"github.com/bougou/go-ipmi/pkg/client"
 	"github.com/bougou/go-ipmi/pkg/hal"
+	"github.com/bougou/go-ipmi/pkg/transport/udp"
 	"github.com/bougou/go-ipmi/pkg/types"
 
+	"github.com/roflware/app-runner/internal/dhcp"
 	"github.com/roflware/app-runner/internal/vm"
 	"github.com/roflware/app-runner/internal/vm/vmtest"
 )
@@ -56,5 +62,123 @@ func TestIPMIManagerLeavesUnchangedListenerAlone(t *testing.T) {
 	rotated.Password = "rotated"
 	if err := manager.Configure(vm.VirtualMachine{ID: "machine-id", IPMI: rotated}); err == nil || !strings.Contains(err.Error(), "bridge") {
 		t.Fatalf("changed configuration did not attempt reconfiguration: %v", err)
+	}
+}
+
+func TestBMCPrefersCipherSuite17AndAcceptsSuite3(t *testing.T) {
+	if len(cipherSuites) != 2 || cipherSuites[0] != types.CipherSuiteID17 || cipherSuites[1] != types.CipherSuiteID3 {
+		t.Fatalf("cipher suites = %v, want 17 then 3", cipherSuites)
+	}
+	for _, suite := range cipherSuites {
+		if !bmc.SupportedCipherSuite(suite) {
+			t.Fatalf("cipher suite %d is not implemented by the go-ipmi server", suite)
+		}
+	}
+
+	listener, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bmcServer, err := newBMCServer("machine-id", &chassisHAL{}, "admin", "secret", udp.Wrap(listener, udp.WithReadTimeout(time.Second)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	served := make(chan error, 1)
+	go func() { served <- bmcServer.Serve(ctx) }()
+	t.Cleanup(func() {
+		cancel()
+		_ = bmcServer.Close()
+		<-served
+	})
+	port := listener.LocalAddr().(*net.UDPAddr).Port
+
+	connect := func(suite types.CipherSuiteID) error {
+		ipmiClient, err := client.NewClient("127.0.0.1", port, "admin", "secret")
+		if err != nil {
+			return err
+		}
+		ipmiClient.WithCipherSuiteID(suite).WithTimeout(2 * time.Second).WithRetry(0)
+		if err := ipmiClient.Connect(ctx); err != nil {
+			return err
+		}
+		defer ipmiClient.Close(ctx)
+		_, err = ipmiClient.GetDeviceID(ctx)
+		return err
+	}
+	for _, suite := range []types.CipherSuiteID{types.CipherSuiteID17, types.CipherSuiteID3} {
+		if err := connect(suite); err != nil {
+			t.Errorf("lanplus session with cipher suite %d failed: %v", suite, err)
+		}
+	}
+	for _, suite := range []types.CipherSuiteID{types.CipherSuiteID0, types.CipherSuiteID2} {
+		if err := connect(suite); err == nil {
+			t.Errorf("lanplus session with unconfigured cipher suite %d was accepted", suite)
+		}
+	}
+}
+
+func TestBootFlagsReportTheVMFirmware(t *testing.T) {
+	for _, firmware := range []vm.Firmware{vm.FirmwareBIOS, vm.FirmwareUEFI} {
+		manager, _, _ := vmtest.NewManager(t)
+		options := vmtest.InstallerOptions("boot-" + string(firmware))
+		options.Firmware = firmware
+		machine, err := manager.Create(context.Background(), options)
+		if err != nil {
+			t.Fatal(err)
+		}
+		hardware := &chassisHAL{manager: manager, vmID: machine.ID}
+		requested := &types.BootOptionParam_BootFlags{BootFlagsValid: true, BIOSBootType: types.BIOSBootTypeEFI, BootDeviceSelector: types.BootDeviceSelectorForcePXE}
+		if err := hardware.SetBootFlags(context.Background(), requested); err != nil {
+			t.Fatal(err)
+		}
+		stored, err := hardware.GetBootFlags(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := types.BIOSBootType(firmware == vm.FirmwareUEFI)
+		if stored.BIOSBootType != want || stored.BootDeviceSelector != types.BootDeviceSelectorForcePXE {
+			t.Fatalf("%s VM reported boot flags %#v", firmware, stored)
+		}
+	}
+}
+
+func TestValidateBMCAddress(t *testing.T) {
+	gatewayOnly, err := dhcp.ParseGatewayRange("172.22.0.4/30")
+	if err != nil {
+		t.Fatal(err)
+	}
+	managedDHCP, err := dhcp.ParseRange("192.168.100.0/24")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		address   string
+		bits      int
+		managed   dhcp.Range
+		isManaged bool
+		valid     bool
+	}{
+		// In a gateway-only /30 only one address is left for a BMC.
+		{address: "172.22.0.4", bits: 30, managed: gatewayOnly, isManaged: true},
+		{address: "172.22.0.5", bits: 30, managed: gatewayOnly, isManaged: true},
+		{address: "172.22.0.6", bits: 30, managed: gatewayOnly, isManaged: true, valid: true},
+		{address: "172.22.0.7", bits: 30, managed: gatewayOnly, isManaged: true},
+		// Managed DHCP: the static range below the pool is available.
+		{address: "192.168.100.1", bits: 24, managed: managedDHCP, isManaged: true},
+		{address: "192.168.100.10", bits: 24, managed: managedDHCP, isManaged: true, valid: true},
+		{address: "192.168.100.50", bits: 24, managed: managedDHCP, isManaged: true},
+		{address: "192.168.100.254", bits: 24, managed: managedDHCP, isManaged: true},
+		// A subnet App Runner does not manage only excludes network and broadcast.
+		{address: "10.0.0.1", bits: 24, valid: true},
+		{address: "10.0.0.0", bits: 24},
+		{address: "10.0.0.255", bits: 24},
+		{address: "10.0.0.1", bits: 31, valid: true},
+	} {
+		address := netip.MustParseAddr(test.address)
+		err := validateBMCAddress(address, netip.PrefixFrom(address, test.bits), test.managed, test.isManaged)
+		if (err == nil) != test.valid {
+			t.Errorf("%s/%d: valid=%v, error %v", test.address, test.bits, test.valid, err)
+		}
 	}
 }

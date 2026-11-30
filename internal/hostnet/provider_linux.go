@@ -158,7 +158,7 @@ func (p *LinuxProvider) ValidateBridgeDHCP(name string, network dhcp.Range) erro
 		if link, linkErr := netlink.LinkByIndex(address.LinkIndex); linkErr == nil {
 			interfaceName = link.Attrs().Name
 		}
-		return fmt.Errorf("DHCP range %s conflicts with existing address %s on interface %s", network.Prefix, address.IPNet, interfaceName)
+		return fmt.Errorf("bridge range %s conflicts with existing address %s on interface %s", network.Prefix, address.IPNet, interfaceName)
 	}
 	return nil
 }
@@ -185,7 +185,7 @@ func (p *LinuxProvider) EnsureBridgeDHCPAddress(name string, network dhcp.Range)
 		return err
 	}
 	if err := netlink.AddrAdd(bridge, address); err != nil {
-		return fmt.Errorf("assign DHCP server address %s to bridge %s: %w", address, name, err)
+		return fmt.Errorf("assign gateway address %s to bridge %s: %w", address, name, err)
 	}
 	return nil
 }

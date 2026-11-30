@@ -201,6 +201,9 @@ type Hypervisor interface {
 	ForceStop(VirtualMachine) error
 	Reset(VirtualMachine) error
 	ChangeCDROMMedia(VirtualMachine, string, string) error
+	// SetBootOrder makes a running VM boot from its IPMI boot device at
+	// the next reset.
+	SetBootOrder(VirtualMachine) error
 }
 
 type Store interface {
@@ -827,9 +830,7 @@ func (m *Manager) Start(id string) (VirtualMachine, error) {
 	m.vms[index].PID = pid
 	m.vms[index].Status = StatusRunning
 	m.vms[index].LastError = ""
-	if m.vms[index].IPMI.BootDevice != 0 && !m.vms[index].IPMI.BootPersistent {
-		m.vms[index].IPMI.BootDevice = 0
-	}
+	consumed := m.consumeOneShotBootLocked(index)
 	if err := m.store.Save(m.vms); err != nil {
 		_ = m.hypervisor.ForceStop(m.vms[index])
 		if m.networkLifecycle != nil {
@@ -837,7 +838,30 @@ func (m *Manager) Start(id string) (VirtualMachine, error) {
 		}
 		return VirtualMachine{}, err
 	}
+	if consumed {
+		m.restoreBootOrderLocked(index)
+	}
 	return m.annotated(m.vms[index]), nil
+}
+
+// consumeOneShotBootLocked clears a one-shot IPMI boot device once the boot
+// it applies to has begun, reporting whether there was one.
+func (m *Manager) consumeOneShotBootLocked(index int) bool {
+	if m.vms[index].IPMI.BootDevice == 0 || m.vms[index].IPMI.BootPersistent {
+		return false
+	}
+	m.vms[index].IPMI.BootDevice = 0
+	return true
+}
+
+// restoreBootOrderLocked returns a running VM to its default boot order
+// after a one-shot boot device was used. The firmware keeps the order QEMU
+// had at the last reset, so without this a guest-initiated reboot, such as
+// an installer finishing, would network boot again.
+func (m *Manager) restoreBootOrderLocked(index int) {
+	if err := m.hypervisor.SetBootOrder(m.vms[index]); err != nil {
+		slog.Warn("restore default boot order after a one-shot IPMI boot device", "vm", m.vms[index].Name, "error", err)
+	}
 }
 
 // Stop powers a VM off. Without force it asks the guest to shut down; when
@@ -903,7 +927,7 @@ func (m *Manager) cancelStopTimerLocked(id string) {
 // following Start cannot race the dying process. The lock is held on entry
 // and on return.
 func (m *Manager) forceStopLocked(index int) (VirtualMachine, error) {
-	id := m.vms[index].ID
+	id, pid := m.vms[index].ID, m.vms[index].PID
 	m.cancelStopTimerLocked(id)
 	if err := m.hypervisor.ForceStop(m.vms[index]); err != nil {
 		return VirtualMachine{}, err
@@ -925,7 +949,9 @@ func (m *Manager) forceStopLocked(index int) (VirtualMachine, error) {
 	if index == -1 {
 		return VirtualMachine{}, ErrNotFound
 	}
-	if m.vms[index].Status != StatusStopped {
+	// While unlocked the exit may already have been processed and the VM
+	// started again; only finish stopping the process that was killed.
+	if m.vms[index].Status != StatusStopped && m.vms[index].PID == pid {
 		stoppedVM := m.vms[index]
 		m.vms[index].Status = StatusStopped
 		m.vms[index].PID = 0
@@ -1512,7 +1538,17 @@ func (m *Manager) SetIPMIBootFlags(id string, device uint8, persistent bool) err
 	}
 	m.vms[index].IPMI.BootDevice = device
 	m.vms[index].IPMI.BootPersistent = persistent
-	return m.store.Save(m.vms)
+	if err := m.store.Save(m.vms); err != nil {
+		return err
+	}
+	// A running VM fixes its boot order at each reset, so apply the new
+	// selection now for a reset to honour it; power on applies it anyway.
+	if m.vms[index].Status == StatusRunning {
+		if err := m.hypervisor.SetBootOrder(m.vms[index]); err != nil {
+			return fmt.Errorf("apply boot device to the running virtual machine: %w", err)
+		}
+	}
+	return nil
 }
 
 func (m *Manager) Reset(id string) error {
@@ -1535,6 +1571,10 @@ func (m *Manager) Reboot(id string) (VirtualMachine, error) {
 	}
 	if err := m.hypervisor.Reset(m.vms[index]); err != nil {
 		return VirtualMachine{}, fmt.Errorf("reboot virtual machine: %w", err)
+	}
+	if m.consumeOneShotBootLocked(index) {
+		m.saveLocked()
+		m.restoreBootOrderLocked(index)
 	}
 	return m.annotated(m.vms[index]), nil
 }
