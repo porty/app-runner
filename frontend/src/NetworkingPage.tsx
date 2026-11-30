@@ -57,6 +57,9 @@ import { Mono, PageHeader, StatusDot } from './ui'
 export default function NetworkingPage({ refreshInterval }: { refreshInterval: number | null }) {
   const [status, setStatus] = useState<NetworkingStatus | null>(null)
   const [error, setError] = useState('')
+  // Kept apart from error so a failed background refresh never replaces
+  // an operation error the user has not dismissed.
+  const [loadError, setLoadError] = useState('')
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const [createOpen, setCreateOpen] = useState(false)
@@ -69,8 +72,9 @@ export default function NetworkingPage({ refreshInterval }: { refreshInterval: n
     if (showLoading) setLoading(true)
     try {
       setStatus(await getNetworkingStatus())
+      setLoadError('')
     } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : 'Unable to inspect host networking')
+      setLoadError(requestError instanceof Error ? requestError.message : 'Unable to inspect host networking')
     } finally {
       if (showLoading) setLoading(false)
     }
@@ -163,6 +167,7 @@ export default function NetworkingPage({ refreshInterval }: { refreshInterval: n
           <PendingChangeAlert pending={status.pending_change} busy={busy} onConfirm={confirm} onRevert={revert} />
         )}
         {error && <Alert severity="error" onClose={() => setError('')}>{error}</Alert>}
+        {loadError && <Alert severity="warning">Unable to refresh host networking: {loadError}</Alert>}
         {status && !status.can_manage && (
           <Alert severity="warning">
             <AlertTitle>Read-only networking</AlertTitle>

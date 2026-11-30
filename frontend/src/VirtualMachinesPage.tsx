@@ -71,6 +71,9 @@ export default function VirtualMachinesPage({ refreshInterval }: { refreshInterv
   const [loading, setLoading] = useState(true)
   const [busyID, setBusyID] = useState('')
   const [error, setError] = useState('')
+  // Kept apart from error so a failed background refresh never replaces
+  // an operation error the user has not dismissed.
+  const [loadError, setLoadError] = useState('')
   const [cloneSource, setCloneSource] = useState<VirtualMachine | null>(null)
   const [cloneName, setCloneName] = useState('')
   const [filter, setFilter] = useState<StatusFilter>('all')
@@ -85,8 +88,9 @@ export default function VirtualMachinesPage({ refreshInterval }: { refreshInterv
     if (showLoading) setLoading(true)
     try {
       setVirtualMachines(await listVMs())
+      setLoadError('')
     } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : 'Unable to load virtual machines')
+      setLoadError(requestError instanceof Error ? requestError.message : 'Unable to load virtual machines')
     } finally {
       if (showLoading) setLoading(false)
     }
@@ -212,6 +216,7 @@ export default function VirtualMachinesPage({ refreshInterval }: { refreshInterv
       </Stack>
 
       {error && <Alert severity="error" onClose={() => setError('')} sx={{ mx: 2.5, mt: 1.5 }}>{error}</Alert>}
+      {loadError && <Alert severity="warning" sx={{ mx: 2.5, mt: 1.5 }}>Unable to refresh virtual machines: {loadError}</Alert>}
 
       <Box sx={{ display: 'flex', flexDirection: { xs: 'column', lg: 'row' }, flex: 1, minHeight: 0 }}>
         <TableContainer sx={{ flex: 1, minWidth: 0, borderRadius: 0 }}>
