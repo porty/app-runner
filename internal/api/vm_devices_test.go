@@ -40,3 +40,35 @@ func TestCreateVMMapsDiskBusAndSerial(t *testing.T) {
 		t.Fatalf("unknown bus should be an invalid argument: %v", err)
 	}
 }
+
+func TestCDROMRPCsCarryMediaURLs(t *testing.T) {
+	manager, hypervisor, _ := vmtest.NewManager(t)
+	service := NewService(Runtime{VMs: manager})
+	created, err := service.CreateVM(context.Background(), &apprunnerv1.CreateVMRequest{
+		Name: "lab", Cpus: 1, MemoryMib: 512,
+		Cdroms: []*apprunnerv1.VMCDROMSpec{{Url: "http://media.example/install.iso"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	machine := created.GetVirtualMachine()
+	if machine.GetCdroms()[0].GetUrl() != "http://media.example/install.iso" {
+		t.Fatalf("created CD-ROM = %v", machine.GetCdroms()[0])
+	}
+	if _, err := service.StartVM(context.Background(), &apprunnerv1.StartVMRequest{Id: machine.GetId()}); err != nil {
+		t.Fatal(err)
+	}
+	updated, err := service.UpdateVMCDROM(context.Background(), &apprunnerv1.UpdateVMCDROMRequest{
+		Id: machine.GetId(), CdromId: machine.GetCdroms()[0].GetId(), Url: "https://media.example/other.iso",
+	})
+	if err != nil || updated.GetVirtualMachine().GetCdroms()[0].GetUrl() != "https://media.example/other.iso" ||
+		hypervisor.ChangedMedia.URL != "https://media.example/other.iso" {
+		t.Fatalf("live URL change = %v, %v", updated, err)
+	}
+
+	_, err = service.AddVMCDROM(context.Background(), &apprunnerv1.AddVMCDROMRequest{Id: machine.GetId(), Url: "ftp://media.example/a.iso"})
+	var twirpErr twirp.Error
+	if !errors.As(err, &twirpErr) || twirpErr.Code() != twirp.InvalidArgument || twirpErr.Meta("argument") != "url" {
+		t.Fatalf("an ftp URL should be an invalid url argument: %v", err)
+	}
+}

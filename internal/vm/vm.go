@@ -106,9 +106,18 @@ type Disk struct {
 	Serial      string  `json:"serial,omitempty"`
 }
 
+// CDROM is a CD-ROM drive. Its media is an ISO in ISO storage, an image
+// streamed on demand from an HTTP(S) URL the way a BMC's virtual media
+// reads it, or nothing; never both.
 type CDROM struct {
 	ID      string `json:"id"`
 	ISOName string `json:"iso_name,omitempty"`
+	URL     string `json:"url,omitempty"`
+}
+
+// HasMedia reports whether the drive holds an ISO or a streamed image.
+func (cdrom CDROM) HasMedia() bool {
+	return cdrom.ISOName != "" || cdrom.URL != ""
 }
 
 type NIC struct {
@@ -163,8 +172,18 @@ type DiskSpec struct {
 	Serial string
 }
 
+// CDROMSpec describes a CD-ROM drive's media: at most one of an ISO in ISO
+// storage and an http or https URL. Neither means an empty drive.
 type CDROMSpec struct {
 	ISOName string
+	URL     string
+}
+
+// MediaSource is CD-ROM media resolved for the hypervisor: a local file
+// path, a URL to stream, or neither for an empty drive.
+type MediaSource struct {
+	Path string
+	URL  string
 }
 
 type NICSpec struct {
@@ -217,7 +236,9 @@ type Hypervisor interface {
 	GracefulStop(VirtualMachine) error
 	ForceStop(VirtualMachine) error
 	Reset(VirtualMachine) error
-	ChangeCDROMMedia(VirtualMachine, string, string) error
+	// ChangeCDROMMedia swaps a running VM's CD-ROM media. Opening a URL
+	// fetches from it, so an unreachable image is reported here.
+	ChangeCDROMMedia(VirtualMachine, string, MediaSource) error
 	// SetBootOrder makes a running VM boot from its IPMI boot device at
 	// the next reset.
 	SetBootOrder(VirtualMachine) error
@@ -244,6 +265,10 @@ type ManagerOptions struct {
 	BridgeCapability func(string) (bool, string)
 	Addresses        func(bridge, macAddress string) []string
 	NetworkLifecycle NetworkLifecycle
+	// ProbeMediaURL checks that a CD-ROM media URL can be streamed before
+	// it is inserted or a VM using it starts; it defaults to an HTTP
+	// range request.
+	ProbeMediaURL func(context.Context, string) error
 	// Now and NewID default to the wall clock and random identities.
 	Now   func() time.Time
 	NewID func() (string, error)
@@ -258,6 +283,7 @@ type Manager struct {
 	bridgeCapability  func(string) (bool, string)
 	addresses         func(bridge, macAddress string) []string
 	networkLifecycle  NetworkLifecycle
+	probeMediaURL     func(context.Context, string) error
 	ipmi              IPMIController
 	now               func() time.Time
 	newID             func() (string, error)
@@ -297,6 +323,7 @@ func NewManager(options ManagerOptions) (*Manager, error) {
 		bridgeCapability: options.BridgeCapability,
 		addresses:        options.Addresses,
 		networkLifecycle: options.NetworkLifecycle,
+		probeMediaURL:    probeMediaURL,
 		now:              time.Now,
 		newID:            fsutil.RandomID,
 		exits:            make(map[string]chan struct{}),
@@ -318,6 +345,9 @@ func NewManager(options ManagerOptions) (*Manager, error) {
 	}
 	if options.NewID != nil {
 		manager.newID = options.NewID
+	}
+	if options.ProbeMediaURL != nil {
+		manager.probeMediaURL = options.ProbeMediaURL
 	}
 	if err := manager.validateStoredDefinitions(); err != nil {
 		return nil, err
@@ -456,10 +486,11 @@ func (m *Manager) Create(ctx context.Context, options CreateOptions) (VirtualMac
 		return VirtualMachine{}, err
 	}
 	for index := range options.CDROMs {
-		options.CDROMs[index].ISOName = normalizeStorageName(options.CDROMs[index].ISOName)
-		if err := m.validateOptionalISO(options.CDROMs[index].ISOName); err != nil {
+		normalized, err := m.normalizeCDROMSpec(options.CDROMs[index])
+		if err != nil {
 			return VirtualMachine{}, err
 		}
+		options.CDROMs[index] = normalized
 	}
 	for index := range options.NICs {
 		normalized, err := normalizeNICSpec(options.NICs[index])
@@ -580,7 +611,7 @@ func (m *Manager) reserveVMLocked(options CreateOptions, firmware Firmware) (Vir
 		if err != nil {
 			return VirtualMachine{}, fmt.Errorf("generate CD-ROM ID: %w", err)
 		}
-		vm.CDROMs = append(vm.CDROMs, CDROM{ID: cdromID, ISOName: spec.ISOName})
+		vm.CDROMs = append(vm.CDROMs, CDROM{ID: cdromID, ISOName: spec.ISOName, URL: spec.URL})
 	}
 	for _, spec := range options.NICs {
 		nic, err := m.newNICLocked(vm, spec)
@@ -757,7 +788,7 @@ func (m *Manager) reserveCloneLocked(source VirtualMachine, name string) (Virtua
 		if err != nil {
 			return VirtualMachine{}, fmt.Errorf("generate cloned CD-ROM ID: %w", err)
 		}
-		clone.CDROMs = append(clone.CDROMs, CDROM{ID: cdromID, ISOName: sourceCDROM.ISOName})
+		clone.CDROMs = append(clone.CDROMs, CDROM{ID: cdromID, ISOName: sourceCDROM.ISOName, URL: sourceCDROM.URL})
 	}
 	for _, sourceNIC := range source.NICs {
 		nic, err := m.newNICLocked(clone, NICSpec{Mode: sourceNIC.Mode, BridgeName: sourceNIC.BridgeName})
@@ -771,6 +802,12 @@ func (m *Manager) reserveCloneLocked(source VirtualMachine, name string) (Virtua
 }
 
 func (m *Manager) Start(id string) (VirtualMachine, error) {
+	// QEMU opens streamed media at launch and exits if it cannot, which
+	// would only show as an exit status; check the URLs first, without the
+	// lock, so the failure is reported with its cause.
+	if err := m.probeCDROMURLs(id); err != nil {
+		return VirtualMachine{}, err
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if err := m.reconcileLocked(); err != nil {
@@ -1387,9 +1424,12 @@ func (m *Manager) RemoveDisk(id, diskID string) (VirtualMachine, error) {
 	return m.annotated(m.vms[index]), nil
 }
 
-func (m *Manager) AddCDROM(id, isoName string) (VirtualMachine, error) {
-	isoName = normalizeStorageName(isoName)
-	if err := m.validateOptionalISO(isoName); err != nil {
+func (m *Manager) AddCDROM(id string, spec CDROMSpec) (VirtualMachine, error) {
+	spec, err := m.normalizeCDROMSpec(spec)
+	if err != nil {
+		return VirtualMachine{}, err
+	}
+	if err := m.probeMediaSpec(spec); err != nil {
 		return VirtualMachine{}, err
 	}
 	m.mu.Lock()
@@ -1409,7 +1449,7 @@ func (m *Manager) AddCDROM(id, isoName string) (VirtualMachine, error) {
 		return VirtualMachine{}, fmt.Errorf("generate CD-ROM ID: %w", err)
 	}
 	previous := slices.Clone(m.vms[index].CDROMs)
-	m.vms[index].CDROMs = append(m.vms[index].CDROMs, CDROM{ID: cdromID, ISOName: isoName})
+	m.vms[index].CDROMs = append(m.vms[index].CDROMs, CDROM{ID: cdromID, ISOName: spec.ISOName, URL: spec.URL})
 	if err := m.store.Save(m.vms); err != nil {
 		m.vms[index].CDROMs = previous
 		return VirtualMachine{}, err
@@ -1417,9 +1457,15 @@ func (m *Manager) AddCDROM(id, isoName string) (VirtualMachine, error) {
 	return m.annotated(m.vms[index]), nil
 }
 
-func (m *Manager) UpdateCDROM(id, cdromID, isoName string) (VirtualMachine, error) {
-	isoName = normalizeStorageName(isoName)
-	if err := m.validateOptionalISO(isoName); err != nil {
+// UpdateCDROM changes a CD-ROM drive's media, live when the VM is running.
+// A URL is checked before anything changes, so a media server that cannot
+// stream the image is reported as the operation's error.
+func (m *Manager) UpdateCDROM(id, cdromID string, spec CDROMSpec) (VirtualMachine, error) {
+	spec, err := m.normalizeCDROMSpec(spec)
+	if err != nil {
+		return VirtualMachine{}, err
+	}
+	if err := m.probeMediaSpec(spec); err != nil {
 		return VirtualMachine{}, err
 	}
 	m.mu.Lock()
@@ -1435,33 +1481,79 @@ func (m *Manager) UpdateCDROM(id, cdromID, isoName string) (VirtualMachine, erro
 	if cdromIndex == -1 {
 		return VirtualMachine{}, validate.Field("cdrom_id", "CD-ROM device was not found")
 	}
-	previousISO := m.vms[index].CDROMs[cdromIndex].ISOName
-	if previousISO == isoName {
+	previous := m.vms[index].CDROMs[cdromIndex]
+	updated := CDROM{ID: previous.ID, ISOName: spec.ISOName, URL: spec.URL}
+	if updated == previous {
 		return m.annotated(m.vms[index]), nil
 	}
 	if IsActive(m.vms[index]) {
-		path := ""
-		if isoName != "" {
-			path = m.isoFile(isoName)
-		}
-		if err := m.hypervisor.ChangeCDROMMedia(m.vms[index], cdromID, path); err != nil {
+		if err := m.hypervisor.ChangeCDROMMedia(m.vms[index], cdromID, m.mediaSource(updated)); err != nil {
 			return VirtualMachine{}, fmt.Errorf("change live CD-ROM media: %w", err)
 		}
 	}
 	m.vms[index].CDROMs = slices.Clone(m.vms[index].CDROMs)
-	m.vms[index].CDROMs[cdromIndex].ISOName = isoName
+	m.vms[index].CDROMs[cdromIndex] = updated
 	if err := m.store.Save(m.vms); err != nil {
-		m.vms[index].CDROMs[cdromIndex].ISOName = previousISO
+		m.vms[index].CDROMs[cdromIndex] = previous
 		if IsActive(m.vms[index]) {
-			previousPath := ""
-			if previousISO != "" {
-				previousPath = m.isoFile(previousISO)
-			}
-			_ = m.hypervisor.ChangeCDROMMedia(m.vms[index], cdromID, previousPath)
+			_ = m.hypervisor.ChangeCDROMMedia(m.vms[index], cdromID, m.mediaSource(previous))
 		}
 		return VirtualMachine{}, err
 	}
 	return m.annotated(m.vms[index]), nil
+}
+
+// mediaSource resolves a drive's media for the hypervisor.
+func (m *Manager) mediaSource(cdrom CDROM) MediaSource {
+	if cdrom.ISOName != "" {
+		return MediaSource{Path: m.isoFile(cdrom.ISOName)}
+	}
+	return MediaSource{URL: cdrom.URL}
+}
+
+// normalizeCDROMSpec cleans and validates CD-ROM media.
+func (m *Manager) normalizeCDROMSpec(spec CDROMSpec) (CDROMSpec, error) {
+	spec.ISOName = normalizeStorageName(spec.ISOName)
+	spec.URL = strings.TrimSpace(spec.URL)
+	if spec.ISOName != "" && spec.URL != "" {
+		return CDROMSpec{}, validate.Field("url", "choose either an ISO or a URL, not both")
+	}
+	if err := m.validateOptionalISO(spec.ISOName); err != nil {
+		return CDROMSpec{}, err
+	}
+	if spec.URL != "" {
+		if err := validate.MediaURL(spec.URL); err != nil {
+			return CDROMSpec{}, validate.Field("url", err.Error())
+		}
+	}
+	return spec, nil
+}
+
+func (m *Manager) probeMediaSpec(spec CDROMSpec) error {
+	if spec.URL == "" {
+		return nil
+	}
+	if err := m.probeMediaURL(context.Background(), spec.URL); err != nil {
+		return fmt.Errorf("CD-ROM media %s is unavailable: %w", spec.URL, err)
+	}
+	return nil
+}
+
+// probeCDROMURLs checks every streamed medium of a stopped VM.
+func (m *Manager) probeCDROMURLs(id string) error {
+	m.mu.Lock()
+	index := m.indexByID(id)
+	var cdroms []CDROM
+	if index != -1 && !IsActive(m.vms[index]) {
+		cdroms = slices.Clone(m.vms[index].CDROMs)
+	}
+	m.mu.Unlock()
+	for _, cdrom := range cdroms {
+		if err := m.probeMediaSpec(CDROMSpec{URL: cdrom.URL}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (m *Manager) RemoveCDROM(id, cdromID string) (VirtualMachine, error) {

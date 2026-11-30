@@ -641,10 +641,13 @@ func (x *VMDisk) GetSerial() string {
 	return ""
 }
 
+// A CD-ROM drive holds at most one of an ISO in ISO storage (iso_name) and
+// an image streamed on demand from an http or https URL (url).
 type VMCDROM struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	IsoName       string                 `protobuf:"bytes,2,opt,name=iso_name,json=isoName,proto3" json:"iso_name,omitempty"`
+	Url           string                 `protobuf:"bytes,3,opt,name=url,proto3" json:"url,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -689,6 +692,13 @@ func (x *VMCDROM) GetId() string {
 func (x *VMCDROM) GetIsoName() string {
 	if x != nil {
 		return x.IsoName
+	}
+	return ""
+}
+
+func (x *VMCDROM) GetUrl() string {
+	if x != nil {
+		return x.Url
 	}
 	return ""
 }
@@ -842,9 +852,11 @@ func (x *VMDiskSpec) GetSerial() string {
 	return ""
 }
 
+// Set at most one of iso_name and url; neither leaves the drive empty.
 type VMCDROMSpec struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	IsoName       string                 `protobuf:"bytes,1,opt,name=iso_name,json=isoName,proto3" json:"iso_name,omitempty"`
+	Url           string                 `protobuf:"bytes,2,opt,name=url,proto3" json:"url,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -882,6 +894,13 @@ func (*VMCDROMSpec) Descriptor() ([]byte, []int) {
 func (x *VMCDROMSpec) GetIsoName() string {
 	if x != nil {
 		return x.IsoName
+	}
+	return ""
+}
+
+func (x *VMCDROMSpec) GetUrl() string {
+	if x != nil {
+		return x.Url
 	}
 	return ""
 }
@@ -3132,10 +3151,12 @@ func (x *RemoveVMDiskResponse) GetVirtualMachine() *VirtualMachine {
 	return nil
 }
 
+// Set at most one of iso_name and url; neither adds an empty drive.
 type AddVMCDROMRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	IsoName       string                 `protobuf:"bytes,2,opt,name=iso_name,json=isoName,proto3" json:"iso_name,omitempty"`
+	Url           string                 `protobuf:"bytes,3,opt,name=url,proto3" json:"url,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3184,6 +3205,13 @@ func (x *AddVMCDROMRequest) GetIsoName() string {
 	return ""
 }
 
+func (x *AddVMCDROMRequest) GetUrl() string {
+	if x != nil {
+		return x.Url
+	}
+	return ""
+}
+
 type AddVMCDROMResponse struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
 	VirtualMachine *VirtualMachine        `protobuf:"bytes,1,opt,name=virtual_machine,json=virtualMachine,proto3" json:"virtual_machine,omitempty"`
@@ -3228,11 +3256,15 @@ func (x *AddVMCDROMResponse) GetVirtualMachine() *VirtualMachine {
 	return nil
 }
 
+// Set at most one of iso_name and url; neither ejects the media. On a
+// running VM a url is opened immediately, so an image the server cannot
+// stream fails the request.
 type UpdateVMCDROMRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	CdromId       string                 `protobuf:"bytes,2,opt,name=cdrom_id,json=cdromId,proto3" json:"cdrom_id,omitempty"`
 	IsoName       string                 `protobuf:"bytes,3,opt,name=iso_name,json=isoName,proto3" json:"iso_name,omitempty"`
+	Url           string                 `protobuf:"bytes,4,opt,name=url,proto3" json:"url,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3284,6 +3316,13 @@ func (x *UpdateVMCDROMRequest) GetCdromId() string {
 func (x *UpdateVMCDROMRequest) GetIsoName() string {
 	if x != nil {
 		return x.IsoName
+	}
+	return ""
+}
+
+func (x *UpdateVMCDROMRequest) GetUrl() string {
+	if x != nil {
+		return x.Url
 	}
 	return ""
 }
@@ -5990,10 +6029,11 @@ const file_apprunner_v1_app_runner_proto_rawDesc = "" +
 	"\bsize_gib\x18\x02 \x01(\rR\asizeGib\x12!\n" +
 	"\fsource_image\x18\x03 \x01(\tR\vsourceImage\x12'\n" +
 	"\x03bus\x18\x04 \x01(\x0e2\x15.apprunner.v1.DiskBusR\x03bus\x12\x16\n" +
-	"\x06serial\x18\x05 \x01(\tR\x06serial\"4\n" +
+	"\x06serial\x18\x05 \x01(\tR\x06serial\"F\n" +
 	"\aVMCDROM\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x19\n" +
-	"\biso_name\x18\x02 \x01(\tR\aisoName\"\xa6\x01\n" +
+	"\biso_name\x18\x02 \x01(\tR\aisoName\x12\x10\n" +
+	"\x03url\x18\x03 \x01(\tR\x03url\"\xa6\x01\n" +
 	"\x05VMNIC\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12-\n" +
 	"\x04mode\x18\x02 \x01(\x0e2\x19.apprunner.v1.NetworkModeR\x04mode\x12\x1f\n" +
@@ -6007,9 +6047,10 @@ const file_apprunner_v1_app_runner_proto_rawDesc = "" +
 	"\bsize_gib\x18\x01 \x01(\rR\asizeGib\x12!\n" +
 	"\fsource_image\x18\x02 \x01(\tR\vsourceImage\x12'\n" +
 	"\x03bus\x18\x03 \x01(\x0e2\x15.apprunner.v1.DiskBusR\x03bus\x12\x16\n" +
-	"\x06serial\x18\x04 \x01(\tR\x06serial\"(\n" +
+	"\x06serial\x18\x04 \x01(\tR\x06serial\":\n" +
 	"\vVMCDROMSpec\x12\x19\n" +
-	"\biso_name\x18\x01 \x01(\tR\aisoName\"|\n" +
+	"\biso_name\x18\x01 \x01(\tR\aisoName\x12\x10\n" +
+	"\x03url\x18\x02 \x01(\tR\x03url\"|\n" +
 	"\tVMNICSpec\x12-\n" +
 	"\x04mode\x18\x01 \x01(\x0e2\x19.apprunner.v1.NetworkModeR\x04mode\x12\x1f\n" +
 	"\vbridge_name\x18\x02 \x01(\tR\n" +
@@ -6151,16 +6192,18 @@ const file_apprunner_v1_app_runner_proto_rawDesc = "" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x17\n" +
 	"\adisk_id\x18\x02 \x01(\tR\x06diskId\"]\n" +
 	"\x14RemoveVMDiskResponse\x12E\n" +
-	"\x0fvirtual_machine\x18\x01 \x01(\v2\x1c.apprunner.v1.VirtualMachineR\x0evirtualMachine\">\n" +
+	"\x0fvirtual_machine\x18\x01 \x01(\v2\x1c.apprunner.v1.VirtualMachineR\x0evirtualMachine\"P\n" +
 	"\x11AddVMCDROMRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x19\n" +
-	"\biso_name\x18\x02 \x01(\tR\aisoName\"[\n" +
+	"\biso_name\x18\x02 \x01(\tR\aisoName\x12\x10\n" +
+	"\x03url\x18\x03 \x01(\tR\x03url\"[\n" +
 	"\x12AddVMCDROMResponse\x12E\n" +
-	"\x0fvirtual_machine\x18\x01 \x01(\v2\x1c.apprunner.v1.VirtualMachineR\x0evirtualMachine\"\\\n" +
+	"\x0fvirtual_machine\x18\x01 \x01(\v2\x1c.apprunner.v1.VirtualMachineR\x0evirtualMachine\"n\n" +
 	"\x14UpdateVMCDROMRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x19\n" +
 	"\bcdrom_id\x18\x02 \x01(\tR\acdromId\x12\x19\n" +
-	"\biso_name\x18\x03 \x01(\tR\aisoName\"^\n" +
+	"\biso_name\x18\x03 \x01(\tR\aisoName\x12\x10\n" +
+	"\x03url\x18\x04 \x01(\tR\x03url\"^\n" +
 	"\x15UpdateVMCDROMResponse\x12E\n" +
 	"\x0fvirtual_machine\x18\x01 \x01(\v2\x1c.apprunner.v1.VirtualMachineR\x0evirtualMachine\"A\n" +
 	"\x14RemoveVMCDROMRequest\x12\x0e\n" +

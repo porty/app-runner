@@ -103,7 +103,7 @@ func (s *Service) CreateVM(ctx context.Context, request *apprunnerv1.CreateVMReq
 		options.Disks = append(options.Disks, spec)
 	}
 	for _, cdrom := range request.GetCdroms() {
-		options.CDROMs = append(options.CDROMs, vm.CDROMSpec{ISOName: cdrom.GetIsoName()})
+		options.CDROMs = append(options.CDROMs, vm.CDROMSpec{ISOName: cdrom.GetIsoName(), URL: cdrom.GetUrl()})
 	}
 	for _, nic := range request.GetNics() {
 		spec, err := nicSpecFromProto(nic)
@@ -214,7 +214,7 @@ func (s *Service) RemoveVMDisk(_ context.Context, request *apprunnerv1.RemoveVMD
 }
 
 func (s *Service) AddVMCDROM(_ context.Context, request *apprunnerv1.AddVMCDROMRequest) (*apprunnerv1.AddVMCDROMResponse, error) {
-	machine, err := s.manager.AddCDROM(request.GetId(), request.GetIsoName())
+	machine, err := s.manager.AddCDROM(request.GetId(), vm.CDROMSpec{ISOName: request.GetIsoName(), URL: request.GetUrl()})
 	if err != nil {
 		return nil, rpcError(err)
 	}
@@ -222,7 +222,7 @@ func (s *Service) AddVMCDROM(_ context.Context, request *apprunnerv1.AddVMCDROMR
 }
 
 func (s *Service) UpdateVMCDROM(_ context.Context, request *apprunnerv1.UpdateVMCDROMRequest) (*apprunnerv1.UpdateVMCDROMResponse, error) {
-	machine, err := s.manager.UpdateCDROM(request.GetId(), request.GetCdromId(), request.GetIsoName())
+	machine, err := s.manager.UpdateCDROM(request.GetId(), request.GetCdromId(), vm.CDROMSpec{ISOName: request.GetIsoName(), URL: request.GetUrl()})
 	if err != nil {
 		return nil, rpcError(err)
 	}
@@ -446,7 +446,7 @@ func virtualMachineToProto(machine vm.VirtualMachine) *apprunnerv1.VirtualMachin
 		})
 	}
 	for _, cdrom := range machine.CDROMs {
-		result.Cdroms = append(result.Cdroms, &apprunnerv1.VMCDROM{Id: cdrom.ID, IsoName: cdrom.ISOName})
+		result.Cdroms = append(result.Cdroms, &apprunnerv1.VMCDROM{Id: cdrom.ID, IsoName: cdrom.ISOName, Url: cdrom.URL})
 	}
 	for _, nic := range machine.NICs {
 		result.Nics = append(result.Nics, &apprunnerv1.VMNIC{

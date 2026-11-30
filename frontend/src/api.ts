@@ -50,9 +50,12 @@ export interface VMDisk {
   serial?: string
 }
 
+// A CD-ROM holds at most one of an ISO in ISO storage and an image streamed
+// on demand from an http or https URL.
 export interface VMCDROM {
   id: string
   iso_name?: string
+  url?: string
 }
 
 export interface VMNIC {
@@ -73,6 +76,19 @@ export interface VMDiskSpec {
 
 export interface VMCDROMSpec {
   iso_name?: string
+  url?: string
+}
+
+// Streamed CD-ROM media must come from an http or https URL; the backend
+// also refuses embedded credentials.
+export function mediaURLValid(value: string | undefined): boolean {
+  if (!value) return true
+  try {
+    const parsed = new URL(value.trim())
+    return (parsed.protocol === 'http:' || parsed.protocol === 'https:') && parsed.hostname !== '' && parsed.username === '' && parsed.password === ''
+  } catch {
+    return false
+  }
 }
 
 export interface VMNICSpec {
@@ -445,13 +461,14 @@ export async function removeVMDisk(id: string, diskID: string): Promise<VirtualM
   return response.virtual_machine
 }
 
-export async function addVMCDROM(id: string, isoName = ''): Promise<VirtualMachine> {
-  const response = await callTwirp<{ virtual_machine: VirtualMachine }>('AddVMCDROM', { id, iso_name: isoName })
+export async function addVMCDROM(id: string, media: VMCDROMSpec = {}): Promise<VirtualMachine> {
+  const response = await callTwirp<{ virtual_machine: VirtualMachine }>('AddVMCDROM', { id, iso_name: media.iso_name ?? '', url: media.url ?? '' })
   return response.virtual_machine
 }
 
-export async function updateVMCDROM(id: string, cdromID: string, isoName: string): Promise<VirtualMachine> {
-  const response = await callTwirp<{ virtual_machine: VirtualMachine }>('UpdateVMCDROM', { id, cdrom_id: cdromID, iso_name: isoName })
+// Empty media ejects the drive. A URL is opened at once on a running VM.
+export async function updateVMCDROM(id: string, cdromID: string, media: VMCDROMSpec): Promise<VirtualMachine> {
+  const response = await callTwirp<{ virtual_machine: VirtualMachine }>('UpdateVMCDROM', { id, cdrom_id: cdromID, iso_name: media.iso_name ?? '', url: media.url ?? '' })
   return response.virtual_machine
 }
 

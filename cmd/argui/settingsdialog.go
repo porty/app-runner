@@ -274,7 +274,7 @@ func (d *settingsDialog) selectedCDROM() *apprunnerv1.VMCDROM {
 }
 
 func (d *settingsDialog) changeCDROM(cdrom *apprunnerv1.VMCDROM, iso string) {
-	if cdrom.GetIsoName() == iso {
+	if iso == streamedMediaData || (cdrom.GetIsoName() == iso && cdrom.GetUrl() == "") {
 		return
 	}
 	d.device(func(ctx context.Context) (*apprunnerv1.VirtualMachine, error) {
@@ -494,6 +494,10 @@ func (d *settingsDialog) load(vm *apprunnerv1.VirtualMachine) {
 		setBold(item, 0)
 		d.cdromTable.AddTopLevelItem(item)
 		combo := isoCombo(d.s.isos, cdrom.GetIsoName())
+		if cdrom.GetUrl() != "" {
+			combo.AddItem3("Streamed · "+cdrom.GetUrl(), qt6.NewQVariant14(streamedMediaData))
+			combo.SetCurrentIndex(combo.Count() - 1)
+		}
 		target := cdrom
 		combo.OnActivated(func(int) { d.changeCDROM(target, combo.CurrentData().ToString()) })
 		combo.SetEnabled(!vmStopping(vm) && !d.busy)
@@ -647,7 +651,7 @@ func (d *settingsDialog) updateButtons() {
 	d.removeDisk.SetEnabled(!active && !d.busy && d.diskTable.CurrentItem() != nil)
 	d.addCDROM.SetEnabled(!active && !d.busy)
 	cdrom := d.selectedCDROM()
-	d.ejectCDROM.SetEnabled(!stopping && !d.busy && cdrom != nil && cdrom.GetIsoName() != "")
+	d.ejectCDROM.SetEnabled(!stopping && !d.busy && cdrom != nil && (cdrom.GetIsoName() != "" || cdrom.GetUrl() != ""))
 	d.removeCDROM.SetEnabled(!active && !d.busy && cdrom != nil)
 	d.addNIC.SetEnabled(!active && !d.busy)
 	d.editNIC.SetEnabled(!active && !d.busy && d.selectedNIC() != nil)

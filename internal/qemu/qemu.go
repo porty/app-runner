@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"os"
 	"os/exec"
@@ -16,6 +17,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -87,7 +90,10 @@ func (q *Hypervisor) Start(machine vm.VirtualMachine, onExit func(int, error)) (
 	q.serial.Stop(machine.ID)
 	command := exec.Command(q.settings.QEMUBinary, q.arguments(machine)...)
 	command.Stdout = os.Stdout
-	command.Stderr = os.Stderr
+	// Keep the end of QEMU's error output so an early exit, such as
+	// streamed media failing to open, reports its cause.
+	stderr := &tailBuffer{limit: 4096}
+	command.Stderr = io.MultiWriter(os.Stderr, stderr)
 	if err := command.Start(); err != nil {
 		return 0, err
 	}
@@ -105,9 +111,39 @@ func (q *Hypervisor) Start(machine vm.VirtualMachine, onExit func(int, error)) (
 		for _, socket := range []string{q.qmpSocket(machine.ID), q.vncSocket(machine.ID), q.serialSocket(machine.ID)} {
 			_ = fsutil.RemoveIfExists(socket)
 		}
+		if err != nil {
+			if message := stderr.lastLine(); message != "" {
+				err = fmt.Errorf("%w: %s", err, message)
+			}
+		}
 		onExit(command.Process.Pid, err)
 	}()
 	return command.Process.Pid, nil
+}
+
+// tailBuffer keeps the last limit bytes written to it.
+type tailBuffer struct {
+	mu    sync.Mutex
+	limit int
+	data  []byte
+}
+
+func (b *tailBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.data = append(b.data, p...)
+	if len(b.data) > b.limit {
+		b.data = append([]byte(nil), b.data[len(b.data)-b.limit:]...)
+	}
+	return len(p), nil
+}
+
+// lastLine returns the last non-empty line written.
+func (b *tailBuffer) lastLine() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	lines := strings.Split(strings.TrimSpace(string(b.data)), "\n")
+	return strings.TrimSpace(lines[len(lines)-1])
 }
 
 // IsRunning reports whether the VM's recorded PID is still the QEMU process
@@ -157,17 +193,121 @@ func (q *Hypervisor) Reset(machine vm.VirtualMachine) error {
 	return executeQMPCommands(q.qmpSocket(machine.ID), []qmpCommand{{name: "system_reset"}}, "RESET")
 }
 
-func (q *Hypervisor) ChangeCDROMMedia(machine vm.VirtualMachine, cdromID, isoPath string) error {
-	driveID := q.cdromDriveID(machine, cdromID)
-	if driveID == "" {
+// ChangeCDROMMedia swaps a running VM's CD-ROM media. A URL is opened as a
+// new read-only raw node over QEMU's curl driver and inserted into the
+// drive, so its image is fetched on demand; opening it fails, before the
+// drive is touched, when the server cannot stream the image. Nodes App
+// Runner added for earlier URLs are released once they leave the drive.
+func (q *Hypervisor) ChangeCDROMMedia(machine vm.VirtualMachine, cdromID string, media vm.MediaSource) error {
+	deviceID := q.cdromDeviceIDFor(machine, cdromID)
+	if deviceID == "" {
 		return errors.New("CD-ROM device was not found")
 	}
-	if isoPath == "" {
-		return executeQMPCommand(q.qmpSocket(machine.ID), "eject", map[string]any{"id": driveID, "force": true})
+	session, err := openQMP(q.qmpSocket(machine.ID), mediaChangeTimeout, "")
+	if err != nil {
+		return err
 	}
-	return executeQMPCommand(q.qmpSocket(machine.ID), "blockdev-change-medium", map[string]any{
-		"id": driveID, "filename": isoPath, "format": "raw", "read-only-mode": "retain",
-	})
+	defer session.Close()
+	previous, err := session.insertedNode(deviceID)
+	if err != nil {
+		return err
+	}
+	switch {
+	case media.URL != "":
+		err = session.insertURL(deviceID, media.URL)
+	case media.Path != "":
+		_, err = session.execute("blockdev-change-medium", map[string]any{
+			"id": deviceID, "filename": media.Path, "format": "raw", "read-only-mode": "retain",
+		})
+	default:
+		_, err = session.execute("eject", map[string]any{"id": deviceID, "force": true})
+	}
+	if err != nil {
+		return err
+	}
+	if strings.HasPrefix(previous, urlMediaNodePrefix) {
+		if _, err := session.execute("blockdev-del", map[string]any{"node-name": previous}); err != nil {
+			slog.Warn("release streamed CD-ROM media", "vm", machine.Name, "node", previous, "error", err)
+		}
+	}
+	return nil
+}
+
+// mediaChangeTimeout bounds a live media change, which for a URL includes
+// QEMU's own requests to the media server.
+const mediaChangeTimeout = 30 * time.Second
+
+// urlMediaNodePrefix names the block nodes App Runner adds for media URLs on
+// running VMs; nodes QEMU created from the command line are released with
+// the drive's medium and never carry it.
+const urlMediaNodePrefix = "urlmedia-"
+
+var urlMediaNodeSequence atomic.Uint64
+
+// insertURL opens url as a new node and moves it into the drive.
+func (s *qmpSession) insertURL(deviceID, url string) error {
+	node := fmt.Sprintf("%s%s-%d", urlMediaNodePrefix, deviceID, urlMediaNodeSequence.Add(1))
+	if _, err := s.execute("blockdev-add", map[string]any{
+		"driver": "raw", "node-name": node, "read-only": true, "file": curlBlockdev(url),
+	}); err != nil {
+		return fmt.Errorf("open %s: %w", url, err)
+	}
+	for _, command := range []qmpCommand{
+		{"blockdev-open-tray", map[string]any{"id": deviceID, "force": true}},
+		{"blockdev-remove-medium", map[string]any{"id": deviceID}},
+		{"blockdev-insert-medium", map[string]any{"id": deviceID, "node-name": node}},
+		{"blockdev-close-tray", map[string]any{"id": deviceID}},
+	} {
+		if _, err := s.execute(command.name, command.arguments); err != nil {
+			_, _ = s.execute("blockdev-del", map[string]any{"node-name": node})
+			return err
+		}
+	}
+	return nil
+}
+
+// curlBlockdev is the protocol node for a media URL. Certificates are not
+// verified, as a BMC's virtual media does not verify them.
+func curlBlockdev(url string) map[string]any {
+	node := map[string]any{"driver": urlScheme(url), "url": url}
+	if urlScheme(url) == "https" {
+		node["sslverify"] = false
+	}
+	return node
+}
+
+func urlScheme(url string) string {
+	if strings.HasPrefix(strings.ToLower(url), "https:") {
+		return "https"
+	}
+	return "http"
+}
+
+// insertedNode returns the node name of the medium in a drive, or "" when it
+// is empty.
+func (s *qmpSession) insertedNode(deviceID string) (string, error) {
+	raw, err := s.execute("query-block", nil)
+	if err != nil {
+		return "", err
+	}
+	var devices []struct {
+		QDev     string `json:"qdev"`
+		Inserted *struct {
+			NodeName string `json:"node-name"`
+		} `json:"inserted"`
+	}
+	if err := json.Unmarshal(raw, &devices); err != nil {
+		return "", fmt.Errorf("decode query-block: %w", err)
+	}
+	for _, device := range devices {
+		if device.QDev == deviceID || device.QDev == peripheralPath(deviceID) || strings.HasPrefix(device.QDev, peripheralPath(deviceID)+"/") {
+			if device.Inserted == nil {
+				return "", nil
+			}
+			return device.Inserted.NodeName, nil
+		}
+	}
+	return "", nil
 }
 
 func (q *Hypervisor) arguments(machine vm.VirtualMachine) []string {
@@ -206,9 +346,8 @@ func (q *Hypervisor) arguments(machine vm.VirtualMachine) []string {
 	for cdromIndex, cdrom := range machine.CDROMs {
 		driveID := cdromDriveID(cdromIndex)
 		deviceID := cdromDeviceID(cdromIndex)
-		if cdrom.ISOName != "" {
-			isoPath := q.settings.ISOPath(cdrom.ISOName)
-			arguments = append(arguments, "-drive", "file="+isoPath+",if=none,id="+driveID+",media=cdrom,readonly=on")
+		if cdrom.ISOName != "" || cdrom.URL != "" {
+			arguments = append(arguments, "-drive", q.cdromDrive(cdrom, driveID))
 			arguments = append(arguments, "-device", "scsi-cd,drive="+driveID+",bus=scsi0.0,id="+deviceID+bootIndex(boot.cdrom+cdromIndex))
 		} else {
 			arguments = append(arguments, "-device", "scsi-cd,id="+deviceID+",bus=scsi0.0"+bootIndex(boot.cdrom+cdromIndex))
@@ -241,6 +380,20 @@ func (q *Hypervisor) arguments(machine vm.VirtualMachine) []string {
 		"-qmp", "unix:"+q.qmpSocket(machine.ID)+",server=on,wait=off",
 		"-vnc", "unix:"+q.vncSocket(machine.ID),
 	)
+}
+
+// cdromDrive is the -drive value for a CD-ROM's media: an ISO file, or a
+// URL streamed through QEMU's curl driver as read-only raw data. Commas in
+// a URL are doubled, QEMU's escape for option values.
+func (q *Hypervisor) cdromDrive(cdrom vm.CDROM, driveID string) string {
+	if cdrom.URL == "" {
+		return "file=" + q.settings.ISOPath(cdrom.ISOName) + ",if=none,id=" + driveID + ",media=cdrom,readonly=on"
+	}
+	drive := "file.driver=" + urlScheme(cdrom.URL) + ",file.url=" + strings.ReplaceAll(cdrom.URL, ",", ",,")
+	if urlScheme(cdrom.URL) == "https" {
+		drive += ",file.sslverify=off"
+	}
+	return drive + ",format=raw,if=none,id=" + driveID + ",media=cdrom,readonly=on"
 }
 
 // IPMI boot device selectors (IPMI 2.0 boot option parameter 5) that the
@@ -367,46 +520,80 @@ type qmpCommand struct {
 	arguments map[string]any
 }
 
+// qmpSession is one negotiated QMP connection. When event is set, the
+// session notes whether QEMU emitted that event while commands ran.
+type qmpSession struct {
+	connection net.Conn
+	decoder    *json.Decoder
+	encoder    *json.Encoder
+	event      string
+	sawEvent   bool
+}
+
+func openQMP(socketPath string, timeout time.Duration, event string) (*qmpSession, error) {
+	connection, err := dialQMP(socketPath)
+	if err != nil {
+		return nil, fmt.Errorf("connect to QMP: %w", err)
+	}
+	if err := connection.SetDeadline(time.Now().Add(timeout)); err != nil {
+		_ = connection.Close()
+		return nil, err
+	}
+	session := &qmpSession{
+		connection: connection, event: event,
+		decoder: json.NewDecoder(bufio.NewReader(connection)), encoder: json.NewEncoder(connection),
+	}
+	if err := waitForQMPResponse(session.decoder, "QMP"); err != nil {
+		_ = connection.Close()
+		return nil, fmt.Errorf("read QMP greeting: %w", err)
+	}
+	if err := session.encoder.Encode(map[string]string{"execute": "qmp_capabilities"}); err != nil {
+		_ = connection.Close()
+		return nil, err
+	}
+	if err := waitForQMPResponse(session.decoder, "return"); err != nil {
+		_ = connection.Close()
+		return nil, fmt.Errorf("enable QMP capabilities: %w", err)
+	}
+	return session, nil
+}
+
+func (s *qmpSession) Close() {
+	_ = s.connection.Close()
+}
+
+// execute runs one command and returns its return value.
+func (s *qmpSession) execute(name string, arguments map[string]any) (json.RawMessage, error) {
+	request := map[string]any{"execute": name}
+	if arguments != nil {
+		request["arguments"] = arguments
+	}
+	if err := s.encoder.Encode(request); err != nil {
+		return nil, err
+	}
+	result, seen, err := waitForQMPReturn(s.decoder, s.event)
+	s.sawEvent = s.sawEvent || seen
+	if err != nil {
+		return nil, fmt.Errorf("execute QMP command %s: %w", name, err)
+	}
+	return result, nil
+}
+
 // executeQMPCommands runs commands in order over one QMP session, stopping at
 // the first error. When event is set it then waits for QEMU to emit it.
 func executeQMPCommands(socketPath string, commands []qmpCommand, event string) error {
-	connection, err := dialQMP(socketPath)
+	session, err := openQMP(socketPath, 3*time.Second, event)
 	if err != nil {
-		return fmt.Errorf("connect to QMP: %w", err)
-	}
-	defer connection.Close()
-	if err := connection.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
 		return err
 	}
-
-	decoder := json.NewDecoder(bufio.NewReader(connection))
-	encoder := json.NewEncoder(connection)
-	if err := waitForQMPResponse(decoder, "QMP"); err != nil {
-		return fmt.Errorf("read QMP greeting: %w", err)
-	}
-	if err := encoder.Encode(map[string]string{"execute": "qmp_capabilities"}); err != nil {
-		return err
-	}
-	if err := waitForQMPResponse(decoder, "return"); err != nil {
-		return fmt.Errorf("enable QMP capabilities: %w", err)
-	}
-	var sawEvent bool
+	defer session.Close()
 	for _, command := range commands {
-		request := map[string]any{"execute": command.name}
-		if command.arguments != nil {
-			request["arguments"] = command.arguments
-		}
-		if err := encoder.Encode(request); err != nil {
+		if _, err := session.execute(command.name, command.arguments); err != nil {
 			return err
 		}
-		seen, err := waitForQMPReturn(decoder, event)
-		if err != nil {
-			return fmt.Errorf("execute QMP command %s: %w", command.name, err)
-		}
-		sawEvent = sawEvent || seen
 	}
-	if event != "" && !sawEvent {
-		if err := waitForQMPEvent(decoder, event); err != nil {
+	if event != "" && !session.sawEvent {
+		if err := waitForQMPEvent(session.decoder, event); err != nil {
 			return fmt.Errorf("wait for QMP event %s: %w", event, err)
 		}
 	}
@@ -448,7 +635,7 @@ func nicDeviceID(index int) string {
 	return "nicdev" + strconv.Itoa(index)
 }
 
-func (q *Hypervisor) cdromDriveID(machine vm.VirtualMachine, id string) string {
+func (q *Hypervisor) cdromDeviceIDFor(machine vm.VirtualMachine, id string) string {
 	for index, cdrom := range machine.CDROMs {
 		if cdrom.ID == id {
 			return cdromDeviceID(index)
@@ -459,15 +646,15 @@ func (q *Hypervisor) cdromDriveID(machine vm.VirtualMachine, id string) string {
 
 // waitForQMPReturn reads until a command's return value, reporting whether
 // the named event arrived first.
-func waitForQMPReturn(decoder *json.Decoder, event string) (bool, error) {
+func waitForQMPReturn(decoder *json.Decoder, event string) (json.RawMessage, bool, error) {
 	var seen bool
 	for {
 		response, err := readQMPMessage(decoder)
 		if err != nil {
-			return seen, err
+			return nil, seen, err
 		}
-		if _, found := response["return"]; found {
-			return seen, nil
+		if result, found := response["return"]; found {
+			return result, seen, nil
 		}
 		if event != "" && qmpEventName(response) == event {
 			seen = true

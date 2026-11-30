@@ -565,7 +565,7 @@ func createVM(ctx context.Context, c apprunnerv1.AppRunnerService, args []string
 	firmware := f.String("firmware", "", "bios or uefi (default: uefi when a disk uses a cloud image)")
 	var disks, cdroms, nics multiFlag
 	f.Var(&disks, "disk", "disk size in GiB, optionally with a cloud image, bus, and serial: SIZE[:IMAGE][,nvme][,serial=SERIAL] (repeatable)")
-	f.Var(&cdroms, "cdrom", "CD-ROM drive with an ISO name, or empty for no media (repeatable)")
+	f.Var(&cdroms, "cdrom", "CD-ROM drive with an ISO name, an http(s) URL to stream, or empty for no media (repeatable)")
 	f.Var(&nics, "nic", "network interface: nat, bridge:NAME, or MODE[:NAME]:MAC (repeatable)")
 	cloud := f.String("cloud-init-file", "", "cloud-init user-data file")
 	template := f.String("cloud-init-template", "", "stored cloud-init template name")
@@ -592,7 +592,8 @@ func createVM(ctx context.Context, c apprunnerv1.AppRunnerService, args []string
 		request.Disks = append(request.Disks, disk)
 	}
 	for _, value := range cdroms {
-		request.Cdroms = append(request.Cdroms, &apprunnerv1.VMCDROMSpec{IsoName: value})
+		iso, url := cdromMedia(value)
+		request.Cdroms = append(request.Cdroms, &apprunnerv1.VMCDROMSpec{IsoName: iso, Url: url})
 	}
 	for _, value := range nics {
 		nic, e := nicSpec(value)
@@ -625,6 +626,15 @@ func createVM(ctx context.Context, c apprunnerv1.AppRunnerService, args []string
 		vm = started.GetVirtualMachine()
 	}
 	return write(output, vm)
+}
+
+// cdromMedia splits CD-ROM media into an ISO name or an http(s) URL.
+func cdromMedia(value string) (iso, url string) {
+	lower := strings.ToLower(strings.TrimSpace(value))
+	if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
+		return "", strings.TrimSpace(value)
+	}
+	return value, ""
 }
 
 // diskSpec parses SIZE[:IMAGE] followed by optional comma-separated
@@ -958,31 +968,32 @@ func vmCDROM(ctx context.Context, c apprunnerv1.AppRunnerService, args []string,
 	}
 	switch args[0] {
 	case "add":
-		if e := require(args[1:], 1, "usage: arcli vm cdrom add ID [ISO]"); e != nil {
+		if e := require(args[1:], 1, "usage: arcli vm cdrom add ID [ISO|URL]"); e != nil {
 			return e
 		}
 		id, e := vmID(ctx, c, args[1])
 		if e != nil {
 			return e
 		}
-		iso := ""
+		iso, url := "", ""
 		if len(args) > 2 {
-			iso = args[2]
+			iso, url = cdromMedia(args[2])
 		}
-		r, e := c.AddVMCDROM(ctx, &apprunnerv1.AddVMCDROMRequest{Id: id, IsoName: iso})
+		r, e := c.AddVMCDROM(ctx, &apprunnerv1.AddVMCDROMRequest{Id: id, IsoName: iso, Url: url})
 		if e != nil {
 			return e
 		}
 		return write(output, r.GetVirtualMachine())
 	case "set":
-		if e := require(args[1:], 3, "usage: arcli vm cdrom set ID CDROM_ID ISO"); e != nil {
+		if e := require(args[1:], 3, "usage: arcli vm cdrom set ID CDROM_ID ISO|URL|\"\""); e != nil {
 			return e
 		}
 		id, e := vmID(ctx, c, args[1])
 		if e != nil {
 			return e
 		}
-		r, e := c.UpdateVMCDROM(ctx, &apprunnerv1.UpdateVMCDROMRequest{Id: id, CdromId: args[2], IsoName: args[3]})
+		iso, url := cdromMedia(args[3])
+		r, e := c.UpdateVMCDROM(ctx, &apprunnerv1.UpdateVMCDROMRequest{Id: id, CdromId: args[2], IsoName: iso, Url: url})
 		if e != nil {
 			return e
 		}

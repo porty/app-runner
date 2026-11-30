@@ -403,3 +403,16 @@ func TestDiskSpecParsesBusAndSerial(t *testing.T) {
 		}
 	}
 }
+
+func TestCDROMMediaRecognisesURLs(t *testing.T) {
+	for value, want := range map[string][2]string{
+		"installer.iso":               {"installer.iso", ""},
+		"":                            {"", ""},
+		"http://10.0.0.5/a.iso":       {"", "http://10.0.0.5/a.iso"},
+		"HTTPS://media.example/a.iso": {"", "HTTPS://media.example/a.iso"},
+	} {
+		if iso, url := cdromMedia(value); iso != want[0] || url != want[1] {
+			t.Errorf("cdromMedia(%q) = %q, %q", value, iso, url)
+		}
+	}
+}

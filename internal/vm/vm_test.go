@@ -1,8 +1,11 @@
 package vm
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -53,7 +56,7 @@ type fakeHypervisor struct {
 	bootOrderErr error
 	onExit       func(int, error)
 	changedCDROM string
-	changedISO   string
+	changedMedia MediaSource
 	linkedSource string
 }
 
@@ -106,9 +109,9 @@ func (h *fakeHypervisor) SetBootOrder(vm VirtualMachine) error {
 	return h.bootOrderErr
 }
 
-func (h *fakeHypervisor) ChangeCDROMMedia(_ VirtualMachine, cdromID, isoPath string) error {
+func (h *fakeHypervisor) ChangeCDROMMedia(_ VirtualMachine, cdromID string, media MediaSource) error {
 	h.changedCDROM = cdromID
-	h.changedISO = isoPath
+	h.changedMedia = media
 	return nil
 }
 
@@ -116,6 +119,14 @@ func ptr[T any](value T) *T { return &value }
 
 func testCapabilities() HostCapabilities {
 	return HostCapabilities{QEMUAvailable: true, KVMAvailable: true}
+}
+
+// fakeProbeMediaURL accepts URLs on media.example and refuses the rest.
+func fakeProbeMediaURL(_ context.Context, url string) error {
+	if strings.Contains(url, "://media.example/") {
+		return nil
+	}
+	return errors.New("connection refused")
 }
 
 func newTestVMManager(t *testing.T) (*Manager, *fakeHypervisor, config.Config) {
@@ -137,6 +148,7 @@ func newTestVMManager(t *testing.T) (*Manager, *fakeHypervisor, config.Config) {
 		t.Fatal(err)
 	}
 	manager.newID = func() (string, error) { return "vm-id", nil }
+	manager.probeMediaURL = fakeProbeMediaURL
 	manager.now = func() time.Time { return time.Date(2026, 8, 19, 1, 2, 3, 0, time.UTC) }
 	return manager, hypervisor, settings
 }
@@ -403,7 +415,7 @@ func TestVMManagerClonesStoppedVMWithIndependentIdentityAndDisks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	source, err = manager.AddCDROM(source.ID, "tools.iso")
+	source, err = manager.AddCDROM(source.ID, CDROMSpec{ISOName: "tools.iso"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -520,8 +532,8 @@ func TestVMManagerUpdatesSettingsAndDevices(t *testing.T) {
 	if err != nil || vm.Name != "renamed-vm" || vm.Description != "Build worker" || vm.CPUs != 4 || vm.MemoryMiB != 4096 {
 		t.Fatalf("settings were not persisted while running: %#v, %v", vm, err)
 	}
-	vm, err = manager.UpdateCDROM(vm.ID, vm.CDROMs[0].ID, "tools.iso")
-	if err != nil || hypervisor.changedCDROM != vm.CDROMs[0].ID || hypervisor.changedISO != filepath.Join(settings.ISODir, "tools.iso") {
+	vm, err = manager.UpdateCDROM(vm.ID, vm.CDROMs[0].ID, CDROMSpec{ISOName: "tools.iso"})
+	if err != nil || hypervisor.changedCDROM != vm.CDROMs[0].ID || hypervisor.changedMedia.Path != filepath.Join(settings.ISODir, "tools.iso") {
 		t.Fatalf("live CD-ROM update was not applied: %#v, %v", hypervisor, err)
 	}
 	if _, err := manager.AddDisk(context.Background(), vm.ID, DiskSpec{SizeGiB: 5}); !errors.Is(err, ErrDeviceRunning) {
@@ -551,7 +563,7 @@ func TestVMManagerUpdatesSettingsAndDevices(t *testing.T) {
 	if err != nil || len(vm.Disks) != 1 {
 		t.Fatalf("data disk was not removed: %#v, %v", vm, err)
 	}
-	vm, err = manager.AddCDROM(vm.ID, "")
+	vm, err = manager.AddCDROM(vm.ID, CDROMSpec{})
 	if err != nil || len(vm.CDROMs) != 2 || vm.CDROMs[1].ISOName != "" {
 		t.Fatalf("empty CD-ROM was not added: %#v, %v", vm, err)
 	}
@@ -1080,5 +1092,101 @@ func TestStoredDisksWithoutABusLoadAsVirtio(t *testing.T) {
 	machine, err := manager.Get("old")
 	if err != nil || machine.Disks[0].Bus != DiskBusVirtio || machine.Disks[0].Serial != "" {
 		t.Fatalf("stored disk did not load as virtio: %#v, %v", machine.Disks, err)
+	}
+}
+
+func TestVMManagerStreamsCDROMMediaFromURLs(t *testing.T) {
+	manager, hypervisor, settings := newTestVMManager(t)
+	options := installerVMOptions("stream")
+	options.CDROMs = []CDROMSpec{{URL: " http://media.example/install.iso "}}
+	machine, err := manager.Create(context.Background(), options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if machine.CDROMs[0].URL != "http://media.example/install.iso" || machine.CDROMs[0].ISOName != "" || !machine.CDROMs[0].HasMedia() {
+		t.Fatalf("CD-ROM URL was not stored: %#v", machine.CDROMs)
+	}
+	if _, err := manager.Start(machine.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	machine, err = manager.UpdateCDROM(machine.ID, machine.CDROMs[0].ID, CDROMSpec{URL: "https://media.example/other.iso"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hypervisor.changedMedia != (MediaSource{URL: "https://media.example/other.iso"}) || machine.CDROMs[0].URL != "https://media.example/other.iso" {
+		t.Fatalf("live URL change = %#v, drive %#v", hypervisor.changedMedia, machine.CDROMs[0])
+	}
+	machine, err = manager.UpdateCDROM(machine.ID, machine.CDROMs[0].ID, CDROMSpec{ISOName: "installer.iso"})
+	if err != nil || machine.CDROMs[0].URL != "" || hypervisor.changedMedia != (MediaSource{Path: filepath.Join(settings.ISODir, "installer.iso")}) {
+		t.Fatalf("switching to an ISO = %#v, %#v, %v", hypervisor.changedMedia, machine.CDROMs[0], err)
+	}
+
+	// A URL the server cannot stream is reported and changes nothing.
+	hypervisor.changedMedia = MediaSource{}
+	_, err = manager.UpdateCDROM(machine.ID, machine.CDROMs[0].ID, CDROMSpec{URL: "http://unreachable.example/x.iso"})
+	if err == nil || !strings.Contains(err.Error(), "connection refused") || !strings.Contains(err.Error(), "unreachable.example") {
+		t.Fatalf("an unreachable URL must fail with its cause: %v", err)
+	}
+	machine, _ = manager.Get(machine.ID)
+	if hypervisor.changedMedia != (MediaSource{}) || machine.CDROMs[0].ISOName != "installer.iso" {
+		t.Fatalf("a failed probe must leave the media alone: %#v", machine.CDROMs[0])
+	}
+}
+
+func TestVMManagerRejectsInvalidCDROMMedia(t *testing.T) {
+	manager, _, _ := newTestVMManager(t)
+	for name, spec := range map[string]CDROMSpec{
+		"both ISO and URL": {ISOName: "installer.iso", URL: "http://media.example/a.iso"},
+		"file URL":         {URL: "file:///etc/passwd"},
+		"credentials":      {URL: "https://user:pass@media.example/a.iso"},
+		"relative":         {URL: "a.iso"},
+	} {
+		options := installerVMOptions("media")
+		options.CDROMs = []CDROMSpec{spec}
+		_, err := manager.Create(context.Background(), options)
+		var fieldErr *validate.FieldError
+		if !errors.As(err, &fieldErr) || fieldErr.Field != "url" {
+			t.Errorf("%s was not rejected as a url field error: %v", name, err)
+		}
+	}
+}
+
+func TestStartReportsUnreachableMediaURLs(t *testing.T) {
+	manager, _, _ := newTestVMManager(t)
+	options := installerVMOptions("offline")
+	options.CDROMs = []CDROMSpec{{URL: "http://offline.example/install.iso"}}
+	machine, err := manager.Create(context.Background(), options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manager.Start(machine.ID); err == nil || !strings.Contains(err.Error(), "offline.example") {
+		t.Fatalf("Start should report the unreachable media URL: %v", err)
+	}
+	if machine, _ = manager.Get(machine.ID); machine.Status != StatusStopped {
+		t.Fatalf("VM started without its media: %#v", machine)
+	}
+}
+
+func TestProbeMediaURLRequiresRangeRequests(t *testing.T) {
+	image := bytes.Repeat([]byte("iso"), 1000)
+	ranged := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		http.ServeContent(response, request, "install.iso", time.Time{}, bytes.NewReader(image))
+	}))
+	t.Cleanup(ranged.Close)
+	whole := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, _ *http.Request) {
+		_, _ = response.Write(image)
+	}))
+	t.Cleanup(whole.Close)
+	if err := probeMediaURL(context.Background(), ranged.URL+"/install.iso"); err != nil {
+		t.Fatalf("a range-capable server was rejected: %v", err)
+	}
+	if err := probeMediaURL(context.Background(), whole.URL+"/install.iso"); err == nil || !strings.Contains(err.Error(), "range") {
+		t.Fatalf("a server without range support must be rejected: %v", err)
+	}
+	missing := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(missing.Close)
+	if err := probeMediaURL(context.Background(), missing.URL+"/install.iso"); err == nil || !strings.Contains(err.Error(), "404") {
+		t.Fatalf("a missing image must report the status: %v", err)
 	}
 }

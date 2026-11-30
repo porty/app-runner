@@ -193,6 +193,17 @@ func diskLabel(index int, disk *apprunnerv1.VMDisk) string {
 	return label
 }
 
+// streamedMediaData marks the combo entry for media streamed from a URL,
+// which is shown but cannot be chosen from ISO storage.
+const streamedMediaData = "\x00streamed"
+
+func cdromMediaLabel(cdrom *apprunnerv1.VMCDROM) string {
+	if cdrom.GetUrl() != "" {
+		return "streamed · " + cdrom.GetUrl()
+	}
+	return firstNonEmpty(cdrom.GetIsoName(), "empty")
+}
+
 func deviceName(index int, kind string) string {
 	if kind == "disk" && index == 0 {
 		return "Boot disk"

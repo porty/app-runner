@@ -1,10 +1,13 @@
 package qemu
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -455,5 +458,232 @@ func TestQEMUArgumentsAttachNVMeDisksWithSerials(t *testing.T) {
 				t.Errorf("boot device %d: %q has bootindex %d (present %v), want %d: %v", bootDevice, device, index, found, expected, indexes)
 			}
 		}
+	}
+}
+
+func TestQEMUArgumentsStreamCDROMMediaFromURLs(t *testing.T) {
+	settings := config.Default(t.TempDir())
+	qemu := newTestHypervisor(settings)
+	arguments := qemu.arguments(vm.VirtualMachine{ID: "machine-id", CDROMs: []vm.CDROM{
+		{ID: "c0", URL: "http://10.0.0.5:8080/install.iso"},
+		{ID: "c1", URL: "HTTPS://media.example/a,b.iso?x=1"},
+	}})
+	for _, expected := range []string{
+		"file.driver=http,file.url=http://10.0.0.5:8080/install.iso,format=raw,if=none,id=install,media=cdrom,readonly=on",
+		"file.driver=https,file.url=HTTPS://media.example/a,,b.iso?x=1,file.sslverify=off,format=raw,if=none,id=cdrom1,media=cdrom,readonly=on",
+		"scsi-cd,drive=install,bus=scsi0.0,id=cdromdev0,bootindex=0",
+		"scsi-cd,drive=cdrom1,bus=scsi0.0,id=cdromdev1,bootindex=1",
+	} {
+		if !slices.Contains(arguments, expected) {
+			t.Errorf("QEMU arguments do not contain %q: %#v", expected, arguments)
+		}
+	}
+}
+
+func TestTailBufferKeepsTheLastLine(t *testing.T) {
+	buffer := &tailBuffer{limit: 64}
+	_, _ = buffer.Write([]byte("qemu: first problem\n"))
+	_, _ = buffer.Write([]byte("qemu: -drive install: CURL: Couldn't connect\n\n"))
+	if got := buffer.lastLine(); got != "qemu: -drive install: CURL: Couldn't connect" {
+		t.Fatalf("lastLine = %q", got)
+	}
+	_, _ = buffer.Write(bytes.Repeat([]byte("x"), 100))
+	if len(buffer.data) != 64 {
+		t.Fatalf("buffer kept %d bytes, want its 64 byte limit", len(buffer.data))
+	}
+}
+
+// startQEMUWithCDROM launches a minimal paused QEMU with one empty SCSI
+// CD-ROM and returns a hypervisor and VM wired to its QMP socket.
+func startQEMUWithCDROM(t *testing.T, extra ...string) (*Hypervisor, vm.VirtualMachine) {
+	t.Helper()
+	binary, err := exec.LookPath("qemu-system-x86_64")
+	if err != nil {
+		t.Skip("qemu-system-x86_64 is not installed")
+	}
+	directory, err := os.MkdirTemp("", "qemu-media")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(directory) })
+	settings := config.Default(directory)
+	settings.RunDir = directory
+	machine := vm.VirtualMachine{ID: "media", Name: "media", CDROMs: []vm.CDROM{{ID: "c0"}}}
+	arguments := append([]string{
+		"-machine", "q35,accel=tcg", "-m", "128", "-nodefaults", "-display", "none", "-monitor", "none", "-S",
+		"-device", "virtio-scsi-pci,id=scsi0",
+	}, extra...)
+	arguments = append(arguments, "-qmp", "unix:"+settings.QMPSocketPath(machine.ID)+",server=on,wait=off")
+	command := exec.Command(binary, arguments...)
+	var stderr strings.Builder
+	command.Stderr = &stderr
+	if err := command.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = command.Process.Kill(); _ = command.Wait() })
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if _, err := os.Stat(settings.QMPSocketPath(machine.ID)); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("QEMU did not create its QMP socket: %s", stderr.String())
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	return newTestHypervisor(settings), machine
+}
+
+func insertedMedia(t *testing.T, hypervisor *Hypervisor, machine vm.VirtualMachine) (string, string) {
+	t.Helper()
+	session, err := openQMP(hypervisor.qmpSocket(machine.ID), 3*time.Second, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	raw, err := session.execute("query-block", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var devices []struct {
+		QDev     string `json:"qdev"`
+		Inserted *struct {
+			NodeName string `json:"node-name"`
+			File     string `json:"file"`
+		} `json:"inserted"`
+	}
+	if err := json.Unmarshal(raw, &devices); err != nil {
+		t.Fatal(err)
+	}
+	for _, device := range devices {
+		if strings.Contains(device.QDev, cdromDeviceID(0)) {
+			if device.Inserted == nil {
+				return "", ""
+			}
+			return device.Inserted.NodeName, device.Inserted.File
+		}
+	}
+	t.Fatalf("CD-ROM device not found in %s", raw)
+	return "", ""
+}
+
+func namedNodes(t *testing.T, hypervisor *Hypervisor, machine vm.VirtualMachine) []string {
+	t.Helper()
+	session, err := openQMP(hypervisor.qmpSocket(machine.ID), 3*time.Second, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	raw, err := session.execute("query-named-block-nodes", map[string]any{"flat": true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var nodes []struct {
+		NodeName string `json:"node-name"`
+	}
+	if err := json.Unmarshal(raw, &nodes); err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, node := range nodes {
+		if strings.HasPrefix(node.NodeName, urlMediaNodePrefix) {
+			names = append(names, node.NodeName)
+		}
+	}
+	return names
+}
+
+func mediaServer(t *testing.T) *httptest.Server {
+	t.Helper()
+	image := make([]byte, 1<<20)
+	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		if request.URL.Path == "/missing.iso" {
+			http.NotFound(response, request)
+			return
+		}
+		http.ServeContent(response, request, "install.iso", time.Time{}, bytes.NewReader(image))
+	}))
+	t.Cleanup(server.Close)
+	return server
+}
+
+func TestChangeCDROMMediaStreamsURLsIntoARunningVM(t *testing.T) {
+	server := mediaServer(t)
+	hypervisor, machine := startQEMUWithCDROM(t, "-device", "scsi-cd,bus=scsi0.0,id="+cdromDeviceID(0))
+
+	if err := hypervisor.ChangeCDROMMedia(machine, "c0", vm.MediaSource{URL: server.URL + "/first.iso"}); err != nil {
+		t.Fatal(err)
+	}
+	node, file := insertedMedia(t, hypervisor, machine)
+	if !strings.HasPrefix(node, urlMediaNodePrefix) || !strings.Contains(file, "/first.iso") {
+		t.Fatalf("inserted media = %q (%q), want the first URL", node, file)
+	}
+	if err := hypervisor.ChangeCDROMMedia(machine, "c0", vm.MediaSource{URL: server.URL + "/second.iso"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, file = insertedMedia(t, hypervisor, machine); !strings.Contains(file, "/second.iso") {
+		t.Fatalf("inserted media = %q, want the second URL", file)
+	}
+	if nodes := namedNodes(t, hypervisor, machine); len(nodes) != 1 {
+		t.Fatalf("replaced URL nodes were not released: %v", nodes)
+	}
+
+	// An image the server cannot provide fails before the drive changes.
+	err := hypervisor.ChangeCDROMMedia(machine, "c0", vm.MediaSource{URL: server.URL + "/missing.iso"})
+	if err == nil || !strings.Contains(err.Error(), "missing.iso") {
+		t.Fatalf("a missing image should fail the change: %v", err)
+	}
+	if _, file = insertedMedia(t, hypervisor, machine); !strings.Contains(file, "/second.iso") {
+		t.Fatalf("a failed change replaced the media with %q", file)
+	}
+
+	iso := filepath.Join(t.TempDir(), "local.iso")
+	if err := os.WriteFile(iso, make([]byte, 2048), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := hypervisor.ChangeCDROMMedia(machine, "c0", vm.MediaSource{Path: iso}); err != nil {
+		t.Fatal(err)
+	}
+	if _, file = insertedMedia(t, hypervisor, machine); file != iso {
+		t.Fatalf("inserted media = %q, want the local ISO", file)
+	}
+	if nodes := namedNodes(t, hypervisor, machine); len(nodes) != 0 {
+		t.Fatalf("URL node outlived its media: %v", nodes)
+	}
+	if err := hypervisor.ChangeCDROMMedia(machine, "c0", vm.MediaSource{URL: server.URL + "/third.iso"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := hypervisor.ChangeCDROMMedia(machine, "c0", vm.MediaSource{}); err != nil {
+		t.Fatal(err)
+	}
+	if node, _ = insertedMedia(t, hypervisor, machine); node != "" {
+		t.Fatalf("eject left %q inserted", node)
+	}
+	if nodes := namedNodes(t, hypervisor, machine); len(nodes) != 0 {
+		t.Fatalf("ejected URL node was not released: %v", nodes)
+	}
+}
+
+func TestQEMUOpensURLMediaAtLaunch(t *testing.T) {
+	server := mediaServer(t)
+	settings := config.Default(t.TempDir())
+	drive := newTestHypervisor(settings).cdromDrive(vm.CDROM{URL: server.URL + "/boot.iso"}, "install")
+	hypervisor, machine := startQEMUWithCDROM(t, "-drive", drive, "-device", "scsi-cd,drive=install,bus=scsi0.0,id="+cdromDeviceID(0))
+	if _, file := insertedMedia(t, hypervisor, machine); !strings.Contains(file, "/boot.iso") {
+		t.Fatalf("launch media = %q, want the URL", file)
+	}
+}
+
+func TestChangeCDROMMediaAcceptsSelfSignedHTTPS(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		http.ServeContent(response, request, "install.iso", time.Time{}, bytes.NewReader(make([]byte, 1<<20)))
+	}))
+	t.Cleanup(server.Close)
+	hypervisor, machine := startQEMUWithCDROM(t, "-device", "scsi-cd,bus=scsi0.0,id="+cdromDeviceID(0))
+	if err := hypervisor.ChangeCDROMMedia(machine, "c0", vm.MediaSource{URL: server.URL + "/secure.iso"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, file := insertedMedia(t, hypervisor, machine); !strings.Contains(file, "/secure.iso") {
+		t.Fatalf("inserted media = %q, want the HTTPS URL", file)
 	}
 }
