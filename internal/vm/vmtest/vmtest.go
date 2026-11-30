@@ -38,6 +38,7 @@ type FakeHypervisor struct {
 	GracefulStopped bool
 	ForcedStop      bool
 	ResetCalled     bool
+	NMIs            int
 	BootOrders      []uint8
 	OnExit          func(int, error)
 	ChangedCDROM    string
@@ -88,6 +89,11 @@ func (h *FakeHypervisor) ForceStop(machine vm.VirtualMachine) error {
 
 func (h *FakeHypervisor) Reset(vm.VirtualMachine) error {
 	h.ResetCalled = true
+	return nil
+}
+
+func (h *FakeHypervisor) InjectNMI(vm.VirtualMachine) error {
+	h.NMIs++
 	return nil
 }
 

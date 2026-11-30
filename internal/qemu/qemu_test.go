@@ -687,3 +687,30 @@ func TestChangeCDROMMediaAcceptsSelfSignedHTTPS(t *testing.T) {
 		t.Fatalf("inserted media = %q, want the HTTPS URL", file)
 	}
 }
+
+func TestQEMUIgnoresLegacyModeCDOverridesOnUEFIFirmware(t *testing.T) {
+	settings := config.Default(t.TempDir())
+	qemu := newTestHypervisor(settings)
+	disk, cdrom := "nvme,drive=disk0,id=diskdev0,serial=LAB-OS-0001", "scsi-cd,drive=install,bus=scsi0.0,id=cdromdev0"
+	for _, test := range []struct {
+		name     string
+		firmware vm.Firmware
+		mode     vm.BootMode
+		first    string
+	}{
+		{"UEFI firmware, Legacy override", vm.FirmwareUEFI, vm.BootModeLegacy, disk},
+		{"UEFI firmware, UEFI override", vm.FirmwareUEFI, vm.BootModeUEFI, cdrom},
+		{"UEFI firmware, IPMI override without a mode", vm.FirmwareUEFI, vm.BootModeUnset, cdrom},
+		{"BIOS firmware, Legacy override", vm.FirmwareBIOS, vm.BootModeLegacy, cdrom},
+	} {
+		machine := vm.VirtualMachine{
+			ID: "machine-id", Firmware: test.firmware,
+			Disks:  []vm.Disk{{ID: "d0", Bus: vm.DiskBusNVMe, Serial: "LAB-OS-0001"}},
+			CDROMs: []vm.CDROM{{ID: "c0", URL: "http://media.example/install.iso"}},
+			IPMI:   vm.IPMIConfig{BootDevice: vm.BootDeviceCDROM, BootMode: test.mode, BootTarget: "UsbCd"},
+		}
+		if indexes := bootIndexes(t, qemu.arguments(machine)); indexes[test.first] != 0 {
+			t.Errorf("%s: first boot device should be %q: %v", test.name, test.first, indexes)
+		}
+	}
+}

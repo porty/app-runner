@@ -1,9 +1,16 @@
 package ipmi
 
 import (
+	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"fmt"
+	"io"
 	"net"
+	"net/http"
 	"net/netip"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +22,7 @@ import (
 	"github.com/bougou/go-ipmi/pkg/types"
 
 	"github.com/roflware/app-runner/internal/dhcp"
+	"github.com/roflware/app-runner/internal/redfish"
 	"github.com/roflware/app-runner/internal/vm"
 	"github.com/roflware/app-runner/internal/vm/vmtest"
 )
@@ -44,7 +52,7 @@ func TestVMIPMIHALPersistsSupportedBootFlags(t *testing.T) {
 }
 
 func TestIPMIManagerLeavesUnchangedListenerAlone(t *testing.T) {
-	manager := NewManager(nil, nil)
+	manager := NewManager(nil, nil, Options{})
 	config := vm.IPMIConfig{Enabled: true, BridgeName: "no-such-bridge", Address: "192.0.2.10", Username: "admin", Password: "secret"}
 	manager.runtimes["machine-id"] = &endpoint{
 		bridge: config.BridgeName, address: netip.MustParseAddr(config.Address), prefixBits: 24,
@@ -179,6 +187,73 @@ func TestValidateBMCAddress(t *testing.T) {
 		err := validateBMCAddress(address, netip.PrefixFrom(address, test.bits), test.managed, test.isManaged)
 		if (err == nil) != test.valid {
 			t.Errorf("%s/%d: valid=%v, error %v", test.address, test.bits, test.valid, err)
+		}
+	}
+}
+
+func TestRedfishIsServedOverHTTPSWithTheStateCertificate(t *testing.T) {
+	certificate, err := redfish.LoadOrCreateCertificate(filepath.Join(t.TempDir(), "redfish-tls.pem"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	probe, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := probe.Addr().(*net.TCPAddr).Port
+	_ = probe.Close()
+	manager := NewManager(nil, nil, Options{
+		RedfishPort: port, Certificate: certificate,
+		Redfish: func(vmID string) http.Handler {
+			return http.HandlerFunc(func(response http.ResponseWriter, _ *http.Request) { _, _ = response.Write([]byte(vmID)) })
+		},
+	})
+	httpsServer, err := manager.startRedfish("vm-7", netip.MustParseAddr("127.0.0.1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = httpsServer.Close() })
+	leaf, err := x509.ParseCertificate(certificate.Certificate[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Like BMC clients, accept the self-signed certificate and check it is
+	// the one kept in state.
+	client := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}}
+	response, err := client.Get(fmt.Sprintf("https://127.0.0.1:%d/redfish/v1", port))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	body, _ := io.ReadAll(response.Body)
+	if string(body) != "vm-7" || response.TLS == nil || !bytes.Equal(response.TLS.PeerCertificates[0].Raw, leaf.Raw) {
+		t.Fatalf("HTTPS response %q with TLS %v", body, response.TLS != nil)
+	}
+	if _, err := manager.startRedfish("vm-8", netip.MustParseAddr("127.0.0.1")); err == nil {
+		t.Fatal("a second listener on the same address and port must fail")
+	}
+}
+
+func TestIPMIBootFlagsShareTheRedfishBootMode(t *testing.T) {
+	manager, _, _ := vmtest.NewManager(t)
+	machine, err := manager.Create(context.Background(), vmtest.InstallerOptions("shared"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	hardware := &chassisHAL{manager: manager, vmID: machine.ID}
+	for _, test := range []struct {
+		bootType types.BIOSBootType
+		want     vm.BootMode
+	}{{types.BIOSBootTypeEFI, vm.BootModeUEFI}, {types.BIOSBootTypeLegacy, vm.BootModeUnset}} {
+		flags := &types.BootOptionParam_BootFlags{BootFlagsValid: true, BIOSBootType: test.bootType, BootDeviceSelector: types.BootDeviceSelectorForceCDROM}
+		if err := hardware.SetBootFlags(context.Background(), flags); err != nil {
+			t.Fatal(err)
+		}
+		stored, _ := manager.Get(machine.ID)
+		// An IPMI CD-ROM override without a mode keeps working on UEFI
+		// firmware; only Redfish's explicit Legacy mode is ignored.
+		if stored.IPMI.BootMode != test.want || stored.IPMI.EffectiveBootDevice(vm.FirmwareUEFI) != vm.BootDeviceCDROM {
+			t.Fatalf("boot type %v stored %#v", test.bootType, stored.IPMI)
 		}
 	}
 }

@@ -104,6 +104,10 @@ func (h *fakeHypervisor) Reset(VirtualMachine) error {
 	return nil
 }
 
+func (h *fakeHypervisor) InjectNMI(VirtualMachine) error {
+	return nil
+}
+
 func (h *fakeHypervisor) SetBootOrder(vm VirtualMachine) error {
 	h.bootOrders = append(h.bootOrders, vm.IPMI.BootDevice)
 	return h.bootOrderErr
@@ -980,7 +984,7 @@ func TestOneShotIPMIBootDeviceAppliesToOneBoot(t *testing.T) {
 	}
 
 	// Set while stopped: the launch uses it, then the order is restored.
-	if err := manager.SetIPMIBootFlags(machine.ID, pxe, false); err != nil {
+	if err := manager.SetIPMIBootFlags(machine.ID, pxe, false, false); err != nil {
 		t.Fatal(err)
 	}
 	if len(hypervisor.bootOrders) != 0 {
@@ -996,7 +1000,7 @@ func TestOneShotIPMIBootDeviceAppliesToOneBoot(t *testing.T) {
 
 	// Set while running: it is applied for the next reset, which uses it.
 	hypervisor.bootOrders = nil
-	if err := manager.SetIPMIBootFlags(machine.ID, pxe, false); err != nil {
+	if err := manager.SetIPMIBootFlags(machine.ID, pxe, false, false); err != nil {
 		t.Fatal(err)
 	}
 	if err := manager.Reset(machine.ID); err != nil {
@@ -1009,7 +1013,7 @@ func TestOneShotIPMIBootDeviceAppliesToOneBoot(t *testing.T) {
 
 	// A persistent device stays selected and is never reverted.
 	hypervisor.bootOrders = nil
-	if err := manager.SetIPMIBootFlags(machine.ID, pxe, true); err != nil {
+	if err := manager.SetIPMIBootFlags(machine.ID, pxe, true, false); err != nil {
 		t.Fatal(err)
 	}
 	if err := manager.Reset(machine.ID); err != nil {
@@ -1021,7 +1025,7 @@ func TestOneShotIPMIBootDeviceAppliesToOneBoot(t *testing.T) {
 	}
 
 	hypervisor.bootOrderErr = errors.New("QMP unavailable")
-	if err := manager.SetIPMIBootFlags(machine.ID, 2, false); err == nil {
+	if err := manager.SetIPMIBootFlags(machine.ID, 2, false, false); err == nil {
 		t.Fatal("a boot device that could not reach the running VM was reported as applied")
 	}
 }

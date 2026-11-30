@@ -565,7 +565,7 @@ func rpcError(err error) error {
 		return twirp.NewError(twirp.AlreadyExists, err.Error())
 	case errors.Is(err, vm.ErrAlreadyRunning), errors.Is(err, vm.ErrNotRunning), errors.Is(err, vm.ErrBridgeUnavailable),
 		errors.Is(err, vm.ErrHostUnavailable), errors.Is(err, vm.ErrDeleteRunning), errors.Is(err, vm.ErrDeviceRunning),
-		errors.Is(err, vm.ErrCloneRunning), errors.Is(err, vm.ErrBusy):
+		errors.Is(err, vm.ErrCloneRunning), errors.Is(err, vm.ErrBusy), errors.Is(err, vm.ErrMediaUnavailable):
 		return twirp.NewError(twirp.FailedPrecondition, err.Error())
 	default:
 		return twirp.InternalError(fmt.Sprintf("operation failed: %v", err))

@@ -67,6 +67,9 @@ var (
 	ErrDeviceRunning     = errors.New("stop the virtual machine before changing its device configuration")
 	ErrCloneRunning      = errors.New("stop the virtual machine before cloning it")
 	ErrBusy              = errors.New("the virtual machine is busy with another operation")
+	// ErrMediaUnavailable reports CD-ROM media that cannot be streamed
+	// from its URL.
+	ErrMediaUnavailable = errors.New("CD-ROM media is unavailable")
 )
 
 // VirtualMachine is the persistent definition of a QEMU virtual machine. A VM
@@ -113,6 +116,9 @@ type CDROM struct {
 	ID      string `json:"id"`
 	ISOName string `json:"iso_name,omitempty"`
 	URL     string `json:"url,omitempty"`
+	// LastURL is the most recent URL the drive streamed. It outlives an
+	// eject, as a BMC's virtual media slot keeps showing its last image.
+	LastURL string `json:"last_url,omitempty"`
 }
 
 // HasMedia reports whether the drive holds an ISO or a streamed image.
@@ -151,14 +157,61 @@ type CloudInit struct {
 	UserData string `json:"user_data,omitempty"`
 }
 
+// IPMIConfig is a VM's virtual BMC. The boot override it holds is shared by
+// the BMC's IPMI and Redfish interfaces: BootDevice is an IPMI boot device
+// selector (BootDevice* constants, 0 for none), BootPersistent keeps it
+// past the next boot, BootTarget remembers the Redfish target name chosen
+// for it (Cd or UsbCd both select the CD-ROM), and BootMode is the Redfish
+// BootSourceOverrideMode.
 type IPMIConfig struct {
-	Enabled        bool   `json:"enabled,omitempty"`
-	BridgeName     string `json:"bridge_name,omitempty"`
-	Address        string `json:"address,omitempty"`
-	Username       string `json:"username,omitempty"`
-	Password       string `json:"password,omitempty"`
-	BootDevice     uint8  `json:"boot_device,omitempty"`
-	BootPersistent bool   `json:"boot_persistent,omitempty"`
+	Enabled        bool     `json:"enabled,omitempty"`
+	BridgeName     string   `json:"bridge_name,omitempty"`
+	Address        string   `json:"address,omitempty"`
+	Username       string   `json:"username,omitempty"`
+	Password       string   `json:"password,omitempty"`
+	BootDevice     uint8    `json:"boot_device,omitempty"`
+	BootPersistent bool     `json:"boot_persistent,omitempty"`
+	BootMode       BootMode `json:"boot_mode,omitempty"`
+	BootTarget     string   `json:"boot_target,omitempty"`
+}
+
+// IPMI boot device selectors (IPMI 2.0 boot option parameter 5).
+const (
+	BootDeviceNone  uint8 = 0
+	BootDevicePXE   uint8 = 1
+	BootDeviceDisk  uint8 = 2
+	BootDeviceCDROM uint8 = 5
+)
+
+// BootMode is the firmware mode a boot override asks for. A Redfish client
+// always sets Legacy or UEFI, Legacy being the default it reads back; IPMI
+// requests without the EFI flag leave it unset.
+type BootMode string
+
+const (
+	BootModeUnset  BootMode = ""
+	BootModeLegacy BootMode = "Legacy"
+	BootModeUEFI   BootMode = "UEFI"
+)
+
+// BootOverride is the boot override a BMC interface sets.
+type BootOverride struct {
+	Device     uint8
+	Persistent bool
+	Mode       BootMode
+	Target     string
+}
+
+// EffectiveBootDevice is the boot device the firmware actually honours. A
+// CD-ROM override explicitly requested in Legacy mode is ignored by UEFI
+// firmware, as on the Supermicro BMCs the virtual BMC imitates, so a
+// Redfish client that forgets BootSourceOverrideMode UEFI boots as if no
+// override were set.
+func (c IPMIConfig) EffectiveBootDevice(firmware Firmware) uint8 {
+	if c.BootDevice == BootDeviceCDROM && c.BootMode == BootModeLegacy && firmware == FirmwareUEFI {
+		return BootDeviceNone
+	}
+	return c.BootDevice
 }
 
 // DiskSpec, CDROMSpec, and NICSpec describe devices to add; identities
@@ -242,6 +295,7 @@ type Hypervisor interface {
 	// SetBootOrder makes a running VM boot from its IPMI boot device at
 	// the next reset.
 	SetBootOrder(VirtualMachine) error
+	InjectNMI(VirtualMachine) error
 }
 
 type Store interface {
@@ -611,7 +665,7 @@ func (m *Manager) reserveVMLocked(options CreateOptions, firmware Firmware) (Vir
 		if err != nil {
 			return VirtualMachine{}, fmt.Errorf("generate CD-ROM ID: %w", err)
 		}
-		vm.CDROMs = append(vm.CDROMs, CDROM{ID: cdromID, ISOName: spec.ISOName, URL: spec.URL})
+		vm.CDROMs = append(vm.CDROMs, CDROM{ID: cdromID, ISOName: spec.ISOName, URL: spec.URL, LastURL: spec.URL})
 	}
 	for _, spec := range options.NICs {
 		nic, err := m.newNICLocked(vm, spec)
@@ -913,6 +967,7 @@ func (m *Manager) consumeOneShotBootLocked(index int) bool {
 		return false
 	}
 	m.vms[index].IPMI.BootDevice = 0
+	m.vms[index].IPMI.BootTarget = ""
 	return true
 }
 
@@ -1449,7 +1504,7 @@ func (m *Manager) AddCDROM(id string, spec CDROMSpec) (VirtualMachine, error) {
 		return VirtualMachine{}, fmt.Errorf("generate CD-ROM ID: %w", err)
 	}
 	previous := slices.Clone(m.vms[index].CDROMs)
-	m.vms[index].CDROMs = append(m.vms[index].CDROMs, CDROM{ID: cdromID, ISOName: spec.ISOName, URL: spec.URL})
+	m.vms[index].CDROMs = append(m.vms[index].CDROMs, CDROM{ID: cdromID, ISOName: spec.ISOName, URL: spec.URL, LastURL: spec.URL})
 	if err := m.store.Save(m.vms); err != nil {
 		m.vms[index].CDROMs = previous
 		return VirtualMachine{}, err
@@ -1482,7 +1537,10 @@ func (m *Manager) UpdateCDROM(id, cdromID string, spec CDROMSpec) (VirtualMachin
 		return VirtualMachine{}, validate.Field("cdrom_id", "CD-ROM device was not found")
 	}
 	previous := m.vms[index].CDROMs[cdromIndex]
-	updated := CDROM{ID: previous.ID, ISOName: spec.ISOName, URL: spec.URL}
+	updated := CDROM{ID: previous.ID, ISOName: spec.ISOName, URL: spec.URL, LastURL: previous.LastURL}
+	if spec.URL != "" {
+		updated.LastURL = spec.URL
+	}
 	if updated == previous {
 		return m.annotated(m.vms[index]), nil
 	}
@@ -1534,7 +1592,7 @@ func (m *Manager) probeMediaSpec(spec CDROMSpec) error {
 		return nil
 	}
 	if err := m.probeMediaURL(context.Background(), spec.URL); err != nil {
-		return fmt.Errorf("CD-ROM media %s is unavailable: %w", spec.URL, err)
+		return fmt.Errorf("%w: %s: %w", ErrMediaUnavailable, spec.URL, err)
 	}
 	return nil
 }
@@ -1609,6 +1667,9 @@ func (m *Manager) ConfigureIPMI(id string, config IPMIConfig) (VirtualMachine, e
 			return VirtualMachine{}, err
 		}
 		candidate := m.vms[index]
+		// Changing the endpoint or credentials keeps the boot override.
+		config.BootDevice, config.BootPersistent = previous.BootDevice, previous.BootPersistent
+		config.BootMode, config.BootTarget = previous.BootMode, previous.BootTarget
 		candidate.IPMI = config
 		if m.ipmi == nil {
 			return VirtualMachine{}, errors.New("IPMI service is unavailable")
@@ -1649,16 +1710,35 @@ func validateIPMIConfig(config IPMIConfig) error {
 	return nil
 }
 
-func (m *Manager) SetIPMIBootFlags(id string, device uint8, persistent bool) error {
+// SetIPMIBootFlags sets the boot override from an IPMI request, which
+// selects UEFI only when it carries the EFI flag.
+func (m *Manager) SetIPMIBootFlags(id string, device uint8, persistent, efi bool) error {
+	mode := BootModeUnset
+	if efi {
+		mode = BootModeUEFI
+	}
+	return m.SetBootOverride(id, BootOverride{Device: device, Persistent: persistent, Mode: mode})
+}
+
+// SetBootOverride sets the virtual BMC's boot override, which IPMI and
+// Redfish share. A running VM's boot order changes from its next reset.
+func (m *Manager) SetBootOverride(id string, override BootOverride) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	index := m.indexByID(id)
 	if index == -1 {
 		return ErrNotFound
 	}
-	m.vms[index].IPMI.BootDevice = device
-	m.vms[index].IPMI.BootPersistent = persistent
+	if override.Device == BootDeviceNone {
+		override.Persistent, override.Target = false, ""
+	}
+	previous := m.vms[index].IPMI
+	m.vms[index].IPMI.BootDevice = override.Device
+	m.vms[index].IPMI.BootPersistent = override.Persistent
+	m.vms[index].IPMI.BootMode = override.Mode
+	m.vms[index].IPMI.BootTarget = override.Target
 	if err := m.store.Save(m.vms); err != nil {
+		m.vms[index].IPMI = previous
 		return err
 	}
 	// A running VM fixes its boot order at each reset, so apply the new
@@ -1669,6 +1749,23 @@ func (m *Manager) SetIPMIBootFlags(id string, device uint8, persistent bool) err
 		}
 	}
 	return nil
+}
+
+// InjectNMI raises a non-maskable interrupt in a running VM.
+func (m *Manager) InjectNMI(id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.reconcileLocked(); err != nil {
+		return err
+	}
+	index := m.indexByID(id)
+	if index == -1 {
+		return ErrNotFound
+	}
+	if m.vms[index].Status != StatusRunning {
+		return ErrNotRunning
+	}
+	return m.hypervisor.InjectNMI(m.vms[index])
 }
 
 func (m *Manager) Reset(id string) error {

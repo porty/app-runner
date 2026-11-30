@@ -198,6 +198,12 @@ func (q *Hypervisor) Reset(machine vm.VirtualMachine) error {
 // drive, so its image is fetched on demand; opening it fails, before the
 // drive is touched, when the server cannot stream the image. Nodes App
 // Runner added for earlier URLs are released once they leave the drive.
+// InjectNMI raises a non-maskable interrupt, as a BMC's diagnostic
+// interrupt does.
+func (q *Hypervisor) InjectNMI(machine vm.VirtualMachine) error {
+	return executeQMP(q.qmpSocket(machine.ID), "inject-nmi")
+}
+
 func (q *Hypervisor) ChangeCDROMMedia(machine vm.VirtualMachine, cdromID string, media vm.MediaSource) error {
 	deviceID := q.cdromDeviceIDFor(machine, cdromID)
 	if deviceID == "" {
@@ -418,7 +424,7 @@ type bootIndexBase struct {
 func bootIndexBases(machine vm.VirtualMachine) bootIndexBase {
 	var base bootIndexBase
 	disks, cdroms, nics := len(machine.Disks), len(machine.CDROMs), len(machine.NICs)
-	switch machine.IPMI.BootDevice {
+	switch machine.IPMI.EffectiveBootDevice(machine.Firmware) {
 	case ipmiBootForcePXE:
 		base.nic, base.disk, base.cdrom = 0, nics, nics+disks
 	case ipmiBootForceCDROM:
