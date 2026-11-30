@@ -291,7 +291,7 @@ func (m *Manager) Configure(bridge string, enabled, gatewayOnly bool, cidr strin
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if runtime := m.runtimes[bridge]; runtime != nil && len(runtime.users) != 0 {
-		return fmt.Errorf("stop all running workloads on bridge %s before changing its DHCP configuration", bridge)
+		return fmt.Errorf("stop all running workloads on bridge %s before changing its network service configuration", bridge)
 	}
 	configured := enabled || gatewayOnly
 	if configured {
@@ -656,7 +656,7 @@ func (m *Manager) releaseBridge(bridge, vmID string) {
 			slog.Warn("stop bridge NAT", "bridge", bridge, "error", err)
 		}
 	}
-	slog.Info("bridge DHCP server stopped", "bridge", bridge)
+	slog.Info("bridge network services stopped", "bridge", bridge)
 }
 
 func (m *Manager) Reconcile(vms []vm.VirtualMachine) error {
@@ -1025,7 +1025,7 @@ func (m *Manager) SetStaticLease(bridge, hardwareAddress, addressValue string) e
 	defer m.mu.Unlock()
 	config, found := m.state.Bridges[bridge]
 	if !found || !config.Enabled || config.GatewayOnly {
-		return fmt.Errorf("DHCP is not enabled on bridge %s", bridge)
+		return fmt.Errorf("App Runner DHCP is not enabled on bridge %s", bridge)
 	}
 	network, err := ParseRange(config.CIDR)
 	if err != nil {
