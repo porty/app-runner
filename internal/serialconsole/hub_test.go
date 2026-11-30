@@ -129,9 +129,11 @@ func TestHubReconnectsAfterUpstreamDisconnect(t *testing.T) {
 		t.Fatal("hub did not reconnect to the serial socket")
 	}
 	defer secondUpstream.Close()
+	// Attach fails until the hub has re-established the upstream; it then
+	// returns a typed nil stream, so test err rather than the stream.
 	var second io.ReadWriteCloser
 	deadline := time.Now().Add(time.Second)
-	for second == nil {
+	for {
 		second, err = hub.Attach("vm")
 		if err == nil {
 			break
