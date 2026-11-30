@@ -96,7 +96,11 @@ func (s *Service) CreateVM(ctx context.Context, request *apprunnerv1.CreateVMReq
 		CloudInit: vm.CloudInit{Enabled: request.GetCloudInitEnabled(), UserData: request.GetCloudInitUserData()},
 	}
 	for _, disk := range request.GetDisks() {
-		options.Disks = append(options.Disks, diskSpecFromProto(disk))
+		spec, err := diskSpecFromProto(disk)
+		if err != nil {
+			return nil, err
+		}
+		options.Disks = append(options.Disks, spec)
 	}
 	for _, cdrom := range request.GetCdroms() {
 		options.CDROMs = append(options.CDROMs, vm.CDROMSpec{ISOName: cdrom.GetIsoName()})
@@ -190,7 +194,11 @@ func (s *Service) RemoveVMNIC(_ context.Context, request *apprunnerv1.RemoveVMNI
 }
 
 func (s *Service) AddVMDisk(ctx context.Context, request *apprunnerv1.AddVMDiskRequest) (*apprunnerv1.AddVMDiskResponse, error) {
-	machine, err := s.manager.AddDisk(ctx, request.GetId(), diskSpecFromProto(request.GetDisk()))
+	spec, err := diskSpecFromProto(request.GetDisk())
+	if err != nil {
+		return nil, err
+	}
+	machine, err := s.manager.AddDisk(ctx, request.GetId(), spec)
 	if err != nil {
 		return nil, rpcError(err)
 	}
@@ -433,7 +441,9 @@ func virtualMachineToProto(machine vm.VirtualMachine) *apprunnerv1.VirtualMachin
 		CloudInit: &apprunnerv1.VMCloudInit{Enabled: machine.CloudInit.Enabled, UserData: machine.CloudInit.UserData},
 	}
 	for _, disk := range machine.Disks {
-		result.Disks = append(result.Disks, &apprunnerv1.VMDisk{Id: disk.ID, SizeGib: disk.SizeGiB, SourceImage: disk.SourceImage})
+		result.Disks = append(result.Disks, &apprunnerv1.VMDisk{
+			Id: disk.ID, SizeGib: disk.SizeGiB, SourceImage: disk.SourceImage, Bus: diskBusToProto(disk.Bus), Serial: disk.Serial,
+		})
 	}
 	for _, cdrom := range machine.CDROMs {
 		result.Cdroms = append(result.Cdroms, &apprunnerv1.VMCDROM{Id: cdrom.ID, IsoName: cdrom.ISOName})
@@ -480,8 +490,24 @@ func networkModeToProto(mode vm.NetworkMode) apprunnerv1.NetworkMode {
 	}
 }
 
-func diskSpecFromProto(disk *apprunnerv1.VMDiskSpec) vm.DiskSpec {
-	return vm.DiskSpec{SizeGiB: disk.GetSizeGib(), SourceImage: disk.GetSourceImage()}
+func diskSpecFromProto(disk *apprunnerv1.VMDiskSpec) (vm.DiskSpec, error) {
+	spec := vm.DiskSpec{SizeGiB: disk.GetSizeGib(), SourceImage: disk.GetSourceImage(), Serial: disk.GetSerial()}
+	switch disk.GetBus() {
+	case apprunnerv1.DiskBus_DISK_BUS_UNSPECIFIED, apprunnerv1.DiskBus_DISK_BUS_VIRTIO:
+		spec.Bus = vm.DiskBusVirtio
+	case apprunnerv1.DiskBus_DISK_BUS_NVME:
+		spec.Bus = vm.DiskBusNVMe
+	default:
+		return vm.DiskSpec{}, twirp.InvalidArgumentError("bus", "must be virtio or NVMe")
+	}
+	return spec, nil
+}
+
+func diskBusToProto(bus vm.DiskBus) apprunnerv1.DiskBus {
+	if bus == vm.DiskBusNVMe {
+		return apprunnerv1.DiskBus_DISK_BUS_NVME
+	}
+	return apprunnerv1.DiskBus_DISK_BUS_VIRTIO
 }
 
 func nicSpecFromProto(nic *apprunnerv1.VMNICSpec) (vm.NICSpec, error) {

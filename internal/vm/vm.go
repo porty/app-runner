@@ -43,6 +43,14 @@ const (
 
 type NetworkMode string
 
+// DiskBus is the controller a disk attaches to.
+type DiskBus string
+
+const (
+	DiskBusVirtio DiskBus = "virtio"
+	DiskBusNVMe   DiskBus = "nvme"
+)
+
 const (
 	NetworkModeNAT    NetworkMode = "nat"
 	NetworkModeBridge NetworkMode = "bridge"
@@ -86,11 +94,16 @@ type VirtualMachine struct {
 
 // Disk is a qcow2 disk image. Disks are attached in list order, so the
 // first disk is the one firmware boots from. SourceImage names a cloud image
-// inside ISO storage that the disk is a linked overlay of.
+// inside ISO storage that the disk is a linked overlay of. Bus selects a
+// virtio-blk or NVMe controller; definitions stored before NVMe support
+// have none and load as virtio. Serial is the serial number the guest reads
+// from the device, as in /dev/disk/by-id; NVMe disks always have one.
 type Disk struct {
-	ID          string `json:"id"`
-	SizeGiB     uint32 `json:"size_gib"`
-	SourceImage string `json:"source_image,omitempty"`
+	ID          string  `json:"id"`
+	SizeGiB     uint32  `json:"size_gib"`
+	SourceImage string  `json:"source_image,omitempty"`
+	Bus         DiskBus `json:"bus,omitempty"`
+	Serial      string  `json:"serial,omitempty"`
 }
 
 type CDROM struct {
@@ -144,6 +157,10 @@ type IPMIConfig struct {
 type DiskSpec struct {
 	SizeGiB     uint32
 	SourceImage string
+	// Bus defaults to virtio. Serial is optional; an NVMe disk without one
+	// is given a serial derived from its identity.
+	Bus    DiskBus
+	Serial string
 }
 
 type CDROMSpec struct {
@@ -331,9 +348,13 @@ func (m *Manager) validateStoredDefinitions() error {
 		if vm.Firmware == "" {
 			vm.Firmware = FirmwareBIOS
 		}
-		for _, disk := range vm.Disks {
+		for diskIndex := range vm.Disks {
+			disk := &vm.Disks[diskIndex]
 			if disk.ID == "" {
 				return fmt.Errorf("virtual machine %s has a disk without an ID", vm.Name)
+			}
+			if disk.Bus == "" {
+				disk.Bus = DiskBusVirtio
 			}
 		}
 		for _, nic := range vm.NICs {
@@ -425,10 +446,14 @@ func (m *Manager) Create(ctx context.Context, options CreateOptions) (VirtualMac
 		return VirtualMachine{}, err
 	}
 	for index := range options.Disks {
-		options.Disks[index].SourceImage = normalizeStorageName(options.Disks[index].SourceImage)
-		if err := m.validateDiskSpec(options.Disks[index]); err != nil {
+		normalized, err := m.normalizeDiskSpec(options.Disks[index])
+		if err != nil {
 			return VirtualMachine{}, err
 		}
+		options.Disks[index] = normalized
+	}
+	if err := validateDiskSerials(options.Disks, nil); err != nil {
+		return VirtualMachine{}, err
 	}
 	for index := range options.CDROMs {
 		options.CDROMs[index].ISOName = normalizeStorageName(options.CDROMs[index].ISOName)
@@ -544,11 +569,11 @@ func (m *Manager) reserveVMLocked(options CreateOptions, firmware Firmware) (Vir
 		CloudInit:   options.CloudInit,
 	}
 	for _, spec := range options.Disks {
-		diskID, err := fsutil.RandomID()
+		disk, err := newDisk(spec, vm.Disks)
 		if err != nil {
-			return VirtualMachine{}, fmt.Errorf("generate disk ID: %w", err)
+			return VirtualMachine{}, err
 		}
-		vm.Disks = append(vm.Disks, Disk{ID: diskID, SizeGiB: spec.SizeGiB, SourceImage: spec.SourceImage})
+		vm.Disks = append(vm.Disks, disk)
 	}
 	for _, spec := range options.CDROMs {
 		cdromID, err := fsutil.RandomID()
@@ -1273,8 +1298,8 @@ func normalizeNICSpec(spec NICSpec) (NICSpec, error) {
 }
 
 func (m *Manager) AddDisk(ctx context.Context, id string, spec DiskSpec) (VirtualMachine, error) {
-	spec.SourceImage = normalizeStorageName(spec.SourceImage)
-	if err := m.validateDiskSpec(spec); err != nil {
+	spec, err := m.normalizeDiskSpec(spec)
+	if err != nil {
 		return VirtualMachine{}, err
 	}
 	m.mu.Lock()
@@ -1291,12 +1316,15 @@ func (m *Manager) AddDisk(ctx context.Context, id string, spec DiskSpec) (Virtua
 		m.mu.Unlock()
 		return VirtualMachine{}, err
 	}
-	diskID, err := fsutil.RandomID()
+	if err := validateDiskSerials([]DiskSpec{spec}, m.vms[index].Disks); err != nil {
+		m.mu.Unlock()
+		return VirtualMachine{}, err
+	}
+	disk, err := newDisk(spec, m.vms[index].Disks)
 	if err != nil {
 		m.mu.Unlock()
-		return VirtualMachine{}, fmt.Errorf("generate disk ID: %w", err)
+		return VirtualMachine{}, err
 	}
-	disk := Disk{ID: diskID, SizeGiB: spec.SizeGiB, SourceImage: spec.SourceImage}
 	m.busy[id] = "adding a disk"
 	m.mu.Unlock()
 
@@ -1701,16 +1729,78 @@ func (m *Manager) reconcileLocked() error {
 	return nil
 }
 
-func (m *Manager) validateDiskSpec(spec DiskSpec) error {
+// normalizeDiskSpec cleans and validates a disk to add, defaulting its bus
+// to virtio.
+func (m *Manager) normalizeDiskSpec(spec DiskSpec) (DiskSpec, error) {
+	spec.SourceImage = normalizeStorageName(spec.SourceImage)
+	spec.Serial = strings.TrimSpace(spec.Serial)
+	if spec.Bus == "" {
+		spec.Bus = DiskBusVirtio
+	}
+	if spec.Bus != DiskBusVirtio && spec.Bus != DiskBusNVMe {
+		return DiskSpec{}, validate.Field("bus", "must be virtio or nvme")
+	}
 	if spec.SizeGiB < 1 || spec.SizeGiB > 2048 {
-		return validate.Field("size_gib", "must be between 1 and 2048")
+		return DiskSpec{}, validate.Field("size_gib", "must be between 1 and 2048")
+	}
+	if spec.Serial != "" {
+		if err := validate.DiskSerial(spec.Serial); err != nil {
+			return DiskSpec{}, validate.Field("serial", err.Error())
+		}
 	}
 	if spec.SourceImage != "" {
 		if _, err := m.resolveISOStorageFile(spec.SourceImage, ".img", ".qcow2"); err != nil {
-			return validate.Field("source_image", err.Error())
+			return DiskSpec{}, validate.Field("source_image", err.Error())
 		}
 	}
+	return spec, nil
+}
+
+// validateDiskSerials rejects serials that repeat within the disks being
+// added or that an existing disk of the VM already uses, since the guest
+// names disks by serial.
+func validateDiskSerials(specs []DiskSpec, existing []Disk) error {
+	seen := make(map[string]bool)
+	for _, disk := range existing {
+		if disk.Serial != "" {
+			seen[strings.ToUpper(disk.Serial)] = true
+		}
+	}
+	for _, spec := range specs {
+		if spec.Serial == "" {
+			continue
+		}
+		key := strings.ToUpper(spec.Serial)
+		if seen[key] {
+			return validate.Field("serial", fmt.Sprintf("%s is already used by another disk of this virtual machine", spec.Serial))
+		}
+		seen[key] = true
+	}
 	return nil
+}
+
+// newDisk allocates a disk's identity for a validated spec. An NVMe disk
+// without a serial gets one derived from its ID, because NVMe controllers
+// must report a serial; a derived serial never collides with a disk the
+// VM already has.
+func newDisk(spec DiskSpec, existing []Disk) (Disk, error) {
+	for {
+		diskID, err := fsutil.RandomID()
+		if err != nil {
+			return Disk{}, fmt.Errorf("generate disk ID: %w", err)
+		}
+		disk := Disk{ID: diskID, SizeGiB: spec.SizeGiB, SourceImage: spec.SourceImage, Bus: spec.Bus, Serial: spec.Serial}
+		if disk.Serial != "" || disk.Bus != DiskBusNVMe {
+			return disk, nil
+		}
+		disk.Serial = strings.ToUpper(diskID)
+		if len(disk.Serial) > validate.MaxDiskSerialLength {
+			disk.Serial = disk.Serial[:validate.MaxDiskSerialLength]
+		}
+		if !slices.ContainsFunc(existing, func(other Disk) bool { return strings.EqualFold(other.Serial, disk.Serial) }) {
+			return disk, nil
+		}
+	}
 }
 
 func validateCloudInit(configuration CloudInit) error {

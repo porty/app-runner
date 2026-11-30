@@ -422,3 +422,38 @@ func firstBootEntry(t *testing.T, debugLog string) string {
 	t.Fatal("firmware did not log its boot order")
 	return ""
 }
+
+func TestQEMUArgumentsAttachNVMeDisksWithSerials(t *testing.T) {
+	settings := config.Default(t.TempDir())
+	qemu := newTestHypervisor(settings)
+	machine := vm.VirtualMachine{
+		ID: "machine-id",
+		Disks: []vm.Disk{
+			{ID: "d0", Bus: vm.DiskBusNVMe, Serial: "LAB0S960"},
+			{ID: "d1", Bus: vm.DiskBusVirtio, Serial: "VIRT-1"},
+			{ID: "d2"},
+			{ID: "d3", Bus: vm.DiskBusNVMe, Serial: "LAB1D7680"},
+		},
+		CDROMs: []vm.CDROM{{ID: "c0", ISOName: "installer.iso"}},
+	}
+	nvme0, virtio1, virtio2, nvme3 := "nvme,drive=disk0,id=diskdev0,serial=LAB0S960", "virtio-blk-pci,drive=disk1,id=diskdev1,serial=VIRT-1",
+		"virtio-blk-pci,drive=disk2,id=diskdev2", "nvme,drive=disk3,id=diskdev3,serial=LAB1D7680"
+	cdrom := "scsi-cd,drive=install,bus=scsi0.0,id=cdromdev0"
+	arguments := qemu.arguments(machine)
+	if !slices.Contains(arguments, "file="+settings.VMDiskPath("machine-id", "d3")+",if=none,id=disk3,format=qcow2,cache=none") {
+		t.Errorf("NVMe disk image is not attached as a qcow2 drive: %#v", arguments)
+	}
+	for bootDevice, order := range map[uint8][]string{
+		0: {nvme0, virtio1, virtio2, nvme3, cdrom},
+		2: {nvme0, virtio1, virtio2, nvme3, cdrom},
+		5: {cdrom, nvme0, virtio1, virtio2, nvme3},
+	} {
+		machine.IPMI.BootDevice = bootDevice
+		indexes := bootIndexes(t, qemu.arguments(machine))
+		for expected, device := range order {
+			if index, found := indexes[device]; !found || index != expected {
+				t.Errorf("boot device %d: %q has bootindex %d (present %v), want %d: %v", bootDevice, device, index, found, expected, indexes)
+			}
+		}
+	}
+}

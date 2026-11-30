@@ -174,6 +174,56 @@ func (VMFirmware) EnumDescriptor() ([]byte, []int) {
 	return file_apprunner_v1_app_runner_proto_rawDescGZIP(), []int{2}
 }
 
+// The controller a disk attaches to. Unspecified means virtio.
+type DiskBus int32
+
+const (
+	DiskBus_DISK_BUS_UNSPECIFIED DiskBus = 0
+	DiskBus_DISK_BUS_VIRTIO      DiskBus = 1
+	DiskBus_DISK_BUS_NVME        DiskBus = 2
+)
+
+// Enum value maps for DiskBus.
+var (
+	DiskBus_name = map[int32]string{
+		0: "DISK_BUS_UNSPECIFIED",
+		1: "DISK_BUS_VIRTIO",
+		2: "DISK_BUS_NVME",
+	}
+	DiskBus_value = map[string]int32{
+		"DISK_BUS_UNSPECIFIED": 0,
+		"DISK_BUS_VIRTIO":      1,
+		"DISK_BUS_NVME":        2,
+	}
+)
+
+func (x DiskBus) Enum() *DiskBus {
+	p := new(DiskBus)
+	*p = x
+	return p
+}
+
+func (x DiskBus) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (DiskBus) Descriptor() protoreflect.EnumDescriptor {
+	return file_apprunner_v1_app_runner_proto_enumTypes[3].Descriptor()
+}
+
+func (DiskBus) Type() protoreflect.EnumType {
+	return &file_apprunner_v1_app_runner_proto_enumTypes[3]
+}
+
+func (x DiskBus) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use DiskBus.Descriptor instead.
+func (DiskBus) EnumDescriptor() ([]byte, []int) {
+	return file_apprunner_v1_app_runner_proto_rawDescGZIP(), []int{3}
+}
+
 type StorageEntryKind int32
 
 const (
@@ -207,11 +257,11 @@ func (x StorageEntryKind) String() string {
 }
 
 func (StorageEntryKind) Descriptor() protoreflect.EnumDescriptor {
-	return file_apprunner_v1_app_runner_proto_enumTypes[3].Descriptor()
+	return file_apprunner_v1_app_runner_proto_enumTypes[4].Descriptor()
 }
 
 func (StorageEntryKind) Type() protoreflect.EnumType {
-	return &file_apprunner_v1_app_runner_proto_enumTypes[3]
+	return &file_apprunner_v1_app_runner_proto_enumTypes[4]
 }
 
 func (x StorageEntryKind) Number() protoreflect.EnumNumber {
@@ -220,7 +270,7 @@ func (x StorageEntryKind) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use StorageEntryKind.Descriptor instead.
 func (StorageEntryKind) EnumDescriptor() ([]byte, []int) {
-	return file_apprunner_v1_app_runner_proto_rawDescGZIP(), []int{3}
+	return file_apprunner_v1_app_runner_proto_rawDescGZIP(), []int{4}
 }
 
 type DiagnosticStatus int32
@@ -262,11 +312,11 @@ func (x DiagnosticStatus) String() string {
 }
 
 func (DiagnosticStatus) Descriptor() protoreflect.EnumDescriptor {
-	return file_apprunner_v1_app_runner_proto_enumTypes[4].Descriptor()
+	return file_apprunner_v1_app_runner_proto_enumTypes[5].Descriptor()
 }
 
 func (DiagnosticStatus) Type() protoreflect.EnumType {
-	return &file_apprunner_v1_app_runner_proto_enumTypes[4]
+	return &file_apprunner_v1_app_runner_proto_enumTypes[5]
 }
 
 func (x DiagnosticStatus) Number() protoreflect.EnumNumber {
@@ -275,7 +325,7 @@ func (x DiagnosticStatus) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use DiagnosticStatus.Descriptor instead.
 func (DiagnosticStatus) EnumDescriptor() ([]byte, []int) {
-	return file_apprunner_v1_app_runner_proto_rawDescGZIP(), []int{4}
+	return file_apprunner_v1_app_runner_proto_rawDescGZIP(), []int{5}
 }
 
 type NetworkChangeType int32
@@ -323,11 +373,11 @@ func (x NetworkChangeType) String() string {
 }
 
 func (NetworkChangeType) Descriptor() protoreflect.EnumDescriptor {
-	return file_apprunner_v1_app_runner_proto_enumTypes[5].Descriptor()
+	return file_apprunner_v1_app_runner_proto_enumTypes[6].Descriptor()
 }
 
 func (NetworkChangeType) Type() protoreflect.EnumType {
-	return &file_apprunner_v1_app_runner_proto_enumTypes[5]
+	return &file_apprunner_v1_app_runner_proto_enumTypes[6]
 }
 
 func (x NetworkChangeType) Number() protoreflect.EnumNumber {
@@ -336,7 +386,7 @@ func (x NetworkChangeType) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use NetworkChangeType.Descriptor instead.
 func (NetworkChangeType) EnumDescriptor() ([]byte, []int) {
-	return file_apprunner_v1_app_runner_proto_rawDescGZIP(), []int{5}
+	return file_apprunner_v1_app_runner_proto_rawDescGZIP(), []int{6}
 }
 
 // A virtual machine has zero or more disks, CD-ROM drives, and network
@@ -512,12 +562,16 @@ func (x *VirtualMachine) GetSerialConsolePath() string {
 }
 
 // Disks attach in list order; the first disk is the boot disk. source_image
-// names the cloud image in ISO storage that a linked disk overlays.
+// names the cloud image in ISO storage that a linked disk overlays. serial is
+// the serial number the guest reads from the device; NVMe disks always have
+// one.
 type VMDisk struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	SizeGib       uint32                 `protobuf:"varint,2,opt,name=size_gib,json=sizeGib,proto3" json:"size_gib,omitempty"`
 	SourceImage   string                 `protobuf:"bytes,3,opt,name=source_image,json=sourceImage,proto3" json:"source_image,omitempty"`
+	Bus           DiskBus                `protobuf:"varint,4,opt,name=bus,proto3,enum=apprunner.v1.DiskBus" json:"bus,omitempty"`
+	Serial        string                 `protobuf:"bytes,5,opt,name=serial,proto3" json:"serial,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -569,6 +623,20 @@ func (x *VMDisk) GetSizeGib() uint32 {
 func (x *VMDisk) GetSourceImage() string {
 	if x != nil {
 		return x.SourceImage
+	}
+	return ""
+}
+
+func (x *VMDisk) GetBus() DiskBus {
+	if x != nil {
+		return x.Bus
+	}
+	return DiskBus_DISK_BUS_UNSPECIFIED
+}
+
+func (x *VMDisk) GetSerial() string {
+	if x != nil {
+		return x.Serial
 	}
 	return ""
 }
@@ -703,10 +771,15 @@ func (x *VMNIC) GetAddresses() []string {
 	return nil
 }
 
+// serial is optional: up to 20 letters, digits, dots, underscores, or
+// hyphens, unique within the VM. An NVMe disk without one is given a serial
+// derived from its ID.
 type VMDiskSpec struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	SizeGib       uint32                 `protobuf:"varint,1,opt,name=size_gib,json=sizeGib,proto3" json:"size_gib,omitempty"`
 	SourceImage   string                 `protobuf:"bytes,2,opt,name=source_image,json=sourceImage,proto3" json:"source_image,omitempty"`
+	Bus           DiskBus                `protobuf:"varint,3,opt,name=bus,proto3,enum=apprunner.v1.DiskBus" json:"bus,omitempty"`
+	Serial        string                 `protobuf:"bytes,4,opt,name=serial,proto3" json:"serial,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -751,6 +824,20 @@ func (x *VMDiskSpec) GetSizeGib() uint32 {
 func (x *VMDiskSpec) GetSourceImage() string {
 	if x != nil {
 		return x.SourceImage
+	}
+	return ""
+}
+
+func (x *VMDiskSpec) GetBus() DiskBus {
+	if x != nil {
+		return x.Bus
+	}
+	return DiskBus_DISK_BUS_UNSPECIFIED
+}
+
+func (x *VMDiskSpec) GetSerial() string {
+	if x != nil {
+		return x.Serial
 	}
 	return ""
 }
@@ -5897,11 +5984,13 @@ const file_apprunner_v1_app_runner_proto_rawDesc = "" +
 	"\n" +
 	"cloud_init\x18\x0e \x01(\v2\x19.apprunner.v1.VMCloudInitR\tcloudInit\x12.\n" +
 	"\x04ipmi\x18\x0f \x01(\v2\x1a.apprunner.v1.VMIPMIStatusR\x04ipmi\x12.\n" +
-	"\x13serial_console_path\x18\x10 \x01(\tR\x11serialConsolePath\"V\n" +
+	"\x13serial_console_path\x18\x10 \x01(\tR\x11serialConsolePath\"\x97\x01\n" +
 	"\x06VMDisk\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x19\n" +
 	"\bsize_gib\x18\x02 \x01(\rR\asizeGib\x12!\n" +
-	"\fsource_image\x18\x03 \x01(\tR\vsourceImage\"4\n" +
+	"\fsource_image\x18\x03 \x01(\tR\vsourceImage\x12'\n" +
+	"\x03bus\x18\x04 \x01(\x0e2\x15.apprunner.v1.DiskBusR\x03bus\x12\x16\n" +
+	"\x06serial\x18\x05 \x01(\tR\x06serial\"4\n" +
 	"\aVMCDROM\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x19\n" +
 	"\biso_name\x18\x02 \x01(\tR\aisoName\"\xa6\x01\n" +
@@ -5912,11 +6001,13 @@ const file_apprunner_v1_app_runner_proto_rawDesc = "" +
 	"bridgeName\x12\x1f\n" +
 	"\vmac_address\x18\x04 \x01(\tR\n" +
 	"macAddress\x12\x1c\n" +
-	"\taddresses\x18\x05 \x03(\tR\taddresses\"J\n" +
+	"\taddresses\x18\x05 \x03(\tR\taddresses\"\x8b\x01\n" +
 	"\n" +
 	"VMDiskSpec\x12\x19\n" +
 	"\bsize_gib\x18\x01 \x01(\rR\asizeGib\x12!\n" +
-	"\fsource_image\x18\x02 \x01(\tR\vsourceImage\"(\n" +
+	"\fsource_image\x18\x02 \x01(\tR\vsourceImage\x12'\n" +
+	"\x03bus\x18\x03 \x01(\x0e2\x15.apprunner.v1.DiskBusR\x03bus\x12\x16\n" +
+	"\x06serial\x18\x04 \x01(\tR\x06serial\"(\n" +
 	"\vVMCDROMSpec\x12\x19\n" +
 	"\biso_name\x18\x01 \x01(\tR\aisoName\"|\n" +
 	"\tVMNICSpec\x12-\n" +
@@ -6287,7 +6378,11 @@ const file_apprunner_v1_app_runner_proto_rawDesc = "" +
 	"VMFirmware\x12\x1b\n" +
 	"\x17VM_FIRMWARE_UNSPECIFIED\x10\x00\x12\x14\n" +
 	"\x10VM_FIRMWARE_BIOS\x10\x01\x12\x14\n" +
-	"\x10VM_FIRMWARE_UEFI\x10\x02*u\n" +
+	"\x10VM_FIRMWARE_UEFI\x10\x02*K\n" +
+	"\aDiskBus\x12\x18\n" +
+	"\x14DISK_BUS_UNSPECIFIED\x10\x00\x12\x13\n" +
+	"\x0fDISK_BUS_VIRTIO\x10\x01\x12\x11\n" +
+	"\rDISK_BUS_NVME\x10\x02*u\n" +
 	"\x10StorageEntryKind\x12\"\n" +
 	"\x1eSTORAGE_ENTRY_KIND_UNSPECIFIED\x10\x00\x12\x1b\n" +
 	"\x17STORAGE_ENTRY_KIND_FILE\x10\x01\x12 \n" +
@@ -6358,259 +6453,262 @@ func file_apprunner_v1_app_runner_proto_rawDescGZIP() []byte {
 	return file_apprunner_v1_app_runner_proto_rawDescData
 }
 
-var file_apprunner_v1_app_runner_proto_enumTypes = make([]protoimpl.EnumInfo, 6)
+var file_apprunner_v1_app_runner_proto_enumTypes = make([]protoimpl.EnumInfo, 7)
 var file_apprunner_v1_app_runner_proto_msgTypes = make([]protoimpl.MessageInfo, 98)
 var file_apprunner_v1_app_runner_proto_goTypes = []any{
 	(VMStatus)(0),                            // 0: apprunner.v1.VMStatus
 	(NetworkMode)(0),                         // 1: apprunner.v1.NetworkMode
 	(VMFirmware)(0),                          // 2: apprunner.v1.VMFirmware
-	(StorageEntryKind)(0),                    // 3: apprunner.v1.StorageEntryKind
-	(DiagnosticStatus)(0),                    // 4: apprunner.v1.DiagnosticStatus
-	(NetworkChangeType)(0),                   // 5: apprunner.v1.NetworkChangeType
-	(*VirtualMachine)(nil),                   // 6: apprunner.v1.VirtualMachine
-	(*VMDisk)(nil),                           // 7: apprunner.v1.VMDisk
-	(*VMCDROM)(nil),                          // 8: apprunner.v1.VMCDROM
-	(*VMNIC)(nil),                            // 9: apprunner.v1.VMNIC
-	(*VMDiskSpec)(nil),                       // 10: apprunner.v1.VMDiskSpec
-	(*VMCDROMSpec)(nil),                      // 11: apprunner.v1.VMCDROMSpec
-	(*VMNICSpec)(nil),                        // 12: apprunner.v1.VMNICSpec
-	(*VMCloudInit)(nil),                      // 13: apprunner.v1.VMCloudInit
-	(*VMIPMIStatus)(nil),                     // 14: apprunner.v1.VMIPMIStatus
-	(*HostStatus)(nil),                       // 15: apprunner.v1.HostStatus
-	(*ISOImage)(nil),                         // 16: apprunner.v1.ISOImage
-	(*GetHostStatusRequest)(nil),             // 17: apprunner.v1.GetHostStatusRequest
-	(*GetHostStatusResponse)(nil),            // 18: apprunner.v1.GetHostStatusResponse
-	(*ListISOsRequest)(nil),                  // 19: apprunner.v1.ListISOsRequest
-	(*ListISOsResponse)(nil),                 // 20: apprunner.v1.ListISOsResponse
-	(*DiskImage)(nil),                        // 21: apprunner.v1.DiskImage
-	(*ListDiskImagesRequest)(nil),            // 22: apprunner.v1.ListDiskImagesRequest
-	(*ListDiskImagesResponse)(nil),           // 23: apprunner.v1.ListDiskImagesResponse
-	(*StorageEntry)(nil),                     // 24: apprunner.v1.StorageEntry
-	(*StorageRoot)(nil),                      // 25: apprunner.v1.StorageRoot
-	(*ListStorageRequest)(nil),               // 26: apprunner.v1.ListStorageRequest
-	(*ListStorageResponse)(nil),              // 27: apprunner.v1.ListStorageResponse
-	(*DownloadStorageFileRequest)(nil),       // 28: apprunner.v1.DownloadStorageFileRequest
-	(*DownloadStorageFileResponse)(nil),      // 29: apprunner.v1.DownloadStorageFileResponse
-	(*ListVMsRequest)(nil),                   // 30: apprunner.v1.ListVMsRequest
-	(*ListVMsResponse)(nil),                  // 31: apprunner.v1.ListVMsResponse
-	(*GetVMRequest)(nil),                     // 32: apprunner.v1.GetVMRequest
-	(*GetVMResponse)(nil),                    // 33: apprunner.v1.GetVMResponse
-	(*CreateVMRequest)(nil),                  // 34: apprunner.v1.CreateVMRequest
-	(*CreateVMResponse)(nil),                 // 35: apprunner.v1.CreateVMResponse
-	(*CloneVMRequest)(nil),                   // 36: apprunner.v1.CloneVMRequest
-	(*CloneVMResponse)(nil),                  // 37: apprunner.v1.CloneVMResponse
-	(*StartVMRequest)(nil),                   // 38: apprunner.v1.StartVMRequest
-	(*StartVMResponse)(nil),                  // 39: apprunner.v1.StartVMResponse
-	(*StopVMRequest)(nil),                    // 40: apprunner.v1.StopVMRequest
-	(*StopVMResponse)(nil),                   // 41: apprunner.v1.StopVMResponse
-	(*RebootVMRequest)(nil),                  // 42: apprunner.v1.RebootVMRequest
-	(*RebootVMResponse)(nil),                 // 43: apprunner.v1.RebootVMResponse
-	(*UpdateVMRequest)(nil),                  // 44: apprunner.v1.UpdateVMRequest
-	(*UpdateVMResponse)(nil),                 // 45: apprunner.v1.UpdateVMResponse
-	(*AddVMNICRequest)(nil),                  // 46: apprunner.v1.AddVMNICRequest
-	(*AddVMNICResponse)(nil),                 // 47: apprunner.v1.AddVMNICResponse
-	(*UpdateVMNICRequest)(nil),               // 48: apprunner.v1.UpdateVMNICRequest
-	(*UpdateVMNICResponse)(nil),              // 49: apprunner.v1.UpdateVMNICResponse
-	(*RemoveVMNICRequest)(nil),               // 50: apprunner.v1.RemoveVMNICRequest
-	(*RemoveVMNICResponse)(nil),              // 51: apprunner.v1.RemoveVMNICResponse
-	(*AddVMDiskRequest)(nil),                 // 52: apprunner.v1.AddVMDiskRequest
-	(*AddVMDiskResponse)(nil),                // 53: apprunner.v1.AddVMDiskResponse
-	(*RemoveVMDiskRequest)(nil),              // 54: apprunner.v1.RemoveVMDiskRequest
-	(*RemoveVMDiskResponse)(nil),             // 55: apprunner.v1.RemoveVMDiskResponse
-	(*AddVMCDROMRequest)(nil),                // 56: apprunner.v1.AddVMCDROMRequest
-	(*AddVMCDROMResponse)(nil),               // 57: apprunner.v1.AddVMCDROMResponse
-	(*UpdateVMCDROMRequest)(nil),             // 58: apprunner.v1.UpdateVMCDROMRequest
-	(*UpdateVMCDROMResponse)(nil),            // 59: apprunner.v1.UpdateVMCDROMResponse
-	(*RemoveVMCDROMRequest)(nil),             // 60: apprunner.v1.RemoveVMCDROMRequest
-	(*RemoveVMCDROMResponse)(nil),            // 61: apprunner.v1.RemoveVMCDROMResponse
-	(*ConfigureVMCloudInitRequest)(nil),      // 62: apprunner.v1.ConfigureVMCloudInitRequest
-	(*ConfigureVMCloudInitResponse)(nil),     // 63: apprunner.v1.ConfigureVMCloudInitResponse
-	(*ConfigureVMIPMIRequest)(nil),           // 64: apprunner.v1.ConfigureVMIPMIRequest
-	(*ConfigureVMIPMIResponse)(nil),          // 65: apprunner.v1.ConfigureVMIPMIResponse
-	(*DeleteVMRequest)(nil),                  // 66: apprunner.v1.DeleteVMRequest
-	(*DeleteVMResponse)(nil),                 // 67: apprunner.v1.DeleteVMResponse
-	(*NetworkDiagnostic)(nil),                // 68: apprunner.v1.NetworkDiagnostic
-	(*UserIdentity)(nil),                     // 69: apprunner.v1.UserIdentity
-	(*NetworkInterface)(nil),                 // 70: apprunner.v1.NetworkInterface
-	(*WorkloadAttachment)(nil),               // 71: apprunner.v1.WorkloadAttachment
-	(*NetworkBridge)(nil),                    // 72: apprunner.v1.NetworkBridge
-	(*BridgeDHCPStatus)(nil),                 // 73: apprunner.v1.BridgeDHCPStatus
-	(*DHCPLease)(nil),                        // 74: apprunner.v1.DHCPLease
-	(*PendingNetworkChange)(nil),             // 75: apprunner.v1.PendingNetworkChange
-	(*NetworkingStatus)(nil),                 // 76: apprunner.v1.NetworkingStatus
-	(*GetNetworkingStatusRequest)(nil),       // 77: apprunner.v1.GetNetworkingStatusRequest
-	(*GetNetworkingStatusResponse)(nil),      // 78: apprunner.v1.GetNetworkingStatusResponse
-	(*ApplyNetworkChangeRequest)(nil),        // 79: apprunner.v1.ApplyNetworkChangeRequest
-	(*ApplyNetworkChangeResponse)(nil),       // 80: apprunner.v1.ApplyNetworkChangeResponse
-	(*ConfirmNetworkChangeRequest)(nil),      // 81: apprunner.v1.ConfirmNetworkChangeRequest
-	(*ConfirmNetworkChangeResponse)(nil),     // 82: apprunner.v1.ConfirmNetworkChangeResponse
-	(*RevertNetworkChangeRequest)(nil),       // 83: apprunner.v1.RevertNetworkChangeRequest
-	(*RevertNetworkChangeResponse)(nil),      // 84: apprunner.v1.RevertNetworkChangeResponse
-	(*ConfigureBridgeRequest)(nil),           // 85: apprunner.v1.ConfigureBridgeRequest
-	(*ConfigureBridgeResponse)(nil),          // 86: apprunner.v1.ConfigureBridgeResponse
-	(*ListBridgeLeasesRequest)(nil),          // 87: apprunner.v1.ListBridgeLeasesRequest
-	(*ListBridgeLeasesResponse)(nil),         // 88: apprunner.v1.ListBridgeLeasesResponse
-	(*ClearBridgeDHCPLeasesRequest)(nil),     // 89: apprunner.v1.ClearBridgeDHCPLeasesRequest
-	(*ClearBridgeDHCPLeasesResponse)(nil),    // 90: apprunner.v1.ClearBridgeDHCPLeasesResponse
-	(*DeleteBridgeDHCPLeaseRequest)(nil),     // 91: apprunner.v1.DeleteBridgeDHCPLeaseRequest
-	(*DeleteBridgeDHCPLeaseResponse)(nil),    // 92: apprunner.v1.DeleteBridgeDHCPLeaseResponse
-	(*SetBridgeDHCPStaticLeaseRequest)(nil),  // 93: apprunner.v1.SetBridgeDHCPStaticLeaseRequest
-	(*SetBridgeDHCPStaticLeaseResponse)(nil), // 94: apprunner.v1.SetBridgeDHCPStaticLeaseResponse
-	(*CloudInitTemplate)(nil),                // 95: apprunner.v1.CloudInitTemplate
-	(*ListCloudInitTemplatesRequest)(nil),    // 96: apprunner.v1.ListCloudInitTemplatesRequest
-	(*ListCloudInitTemplatesResponse)(nil),   // 97: apprunner.v1.ListCloudInitTemplatesResponse
-	(*CreateCloudInitTemplateRequest)(nil),   // 98: apprunner.v1.CreateCloudInitTemplateRequest
-	(*CreateCloudInitTemplateResponse)(nil),  // 99: apprunner.v1.CreateCloudInitTemplateResponse
-	(*UpdateCloudInitTemplateRequest)(nil),   // 100: apprunner.v1.UpdateCloudInitTemplateRequest
-	(*UpdateCloudInitTemplateResponse)(nil),  // 101: apprunner.v1.UpdateCloudInitTemplateResponse
-	(*DeleteCloudInitTemplateRequest)(nil),   // 102: apprunner.v1.DeleteCloudInitTemplateRequest
-	(*DeleteCloudInitTemplateResponse)(nil),  // 103: apprunner.v1.DeleteCloudInitTemplateResponse
+	(DiskBus)(0),                             // 3: apprunner.v1.DiskBus
+	(StorageEntryKind)(0),                    // 4: apprunner.v1.StorageEntryKind
+	(DiagnosticStatus)(0),                    // 5: apprunner.v1.DiagnosticStatus
+	(NetworkChangeType)(0),                   // 6: apprunner.v1.NetworkChangeType
+	(*VirtualMachine)(nil),                   // 7: apprunner.v1.VirtualMachine
+	(*VMDisk)(nil),                           // 8: apprunner.v1.VMDisk
+	(*VMCDROM)(nil),                          // 9: apprunner.v1.VMCDROM
+	(*VMNIC)(nil),                            // 10: apprunner.v1.VMNIC
+	(*VMDiskSpec)(nil),                       // 11: apprunner.v1.VMDiskSpec
+	(*VMCDROMSpec)(nil),                      // 12: apprunner.v1.VMCDROMSpec
+	(*VMNICSpec)(nil),                        // 13: apprunner.v1.VMNICSpec
+	(*VMCloudInit)(nil),                      // 14: apprunner.v1.VMCloudInit
+	(*VMIPMIStatus)(nil),                     // 15: apprunner.v1.VMIPMIStatus
+	(*HostStatus)(nil),                       // 16: apprunner.v1.HostStatus
+	(*ISOImage)(nil),                         // 17: apprunner.v1.ISOImage
+	(*GetHostStatusRequest)(nil),             // 18: apprunner.v1.GetHostStatusRequest
+	(*GetHostStatusResponse)(nil),            // 19: apprunner.v1.GetHostStatusResponse
+	(*ListISOsRequest)(nil),                  // 20: apprunner.v1.ListISOsRequest
+	(*ListISOsResponse)(nil),                 // 21: apprunner.v1.ListISOsResponse
+	(*DiskImage)(nil),                        // 22: apprunner.v1.DiskImage
+	(*ListDiskImagesRequest)(nil),            // 23: apprunner.v1.ListDiskImagesRequest
+	(*ListDiskImagesResponse)(nil),           // 24: apprunner.v1.ListDiskImagesResponse
+	(*StorageEntry)(nil),                     // 25: apprunner.v1.StorageEntry
+	(*StorageRoot)(nil),                      // 26: apprunner.v1.StorageRoot
+	(*ListStorageRequest)(nil),               // 27: apprunner.v1.ListStorageRequest
+	(*ListStorageResponse)(nil),              // 28: apprunner.v1.ListStorageResponse
+	(*DownloadStorageFileRequest)(nil),       // 29: apprunner.v1.DownloadStorageFileRequest
+	(*DownloadStorageFileResponse)(nil),      // 30: apprunner.v1.DownloadStorageFileResponse
+	(*ListVMsRequest)(nil),                   // 31: apprunner.v1.ListVMsRequest
+	(*ListVMsResponse)(nil),                  // 32: apprunner.v1.ListVMsResponse
+	(*GetVMRequest)(nil),                     // 33: apprunner.v1.GetVMRequest
+	(*GetVMResponse)(nil),                    // 34: apprunner.v1.GetVMResponse
+	(*CreateVMRequest)(nil),                  // 35: apprunner.v1.CreateVMRequest
+	(*CreateVMResponse)(nil),                 // 36: apprunner.v1.CreateVMResponse
+	(*CloneVMRequest)(nil),                   // 37: apprunner.v1.CloneVMRequest
+	(*CloneVMResponse)(nil),                  // 38: apprunner.v1.CloneVMResponse
+	(*StartVMRequest)(nil),                   // 39: apprunner.v1.StartVMRequest
+	(*StartVMResponse)(nil),                  // 40: apprunner.v1.StartVMResponse
+	(*StopVMRequest)(nil),                    // 41: apprunner.v1.StopVMRequest
+	(*StopVMResponse)(nil),                   // 42: apprunner.v1.StopVMResponse
+	(*RebootVMRequest)(nil),                  // 43: apprunner.v1.RebootVMRequest
+	(*RebootVMResponse)(nil),                 // 44: apprunner.v1.RebootVMResponse
+	(*UpdateVMRequest)(nil),                  // 45: apprunner.v1.UpdateVMRequest
+	(*UpdateVMResponse)(nil),                 // 46: apprunner.v1.UpdateVMResponse
+	(*AddVMNICRequest)(nil),                  // 47: apprunner.v1.AddVMNICRequest
+	(*AddVMNICResponse)(nil),                 // 48: apprunner.v1.AddVMNICResponse
+	(*UpdateVMNICRequest)(nil),               // 49: apprunner.v1.UpdateVMNICRequest
+	(*UpdateVMNICResponse)(nil),              // 50: apprunner.v1.UpdateVMNICResponse
+	(*RemoveVMNICRequest)(nil),               // 51: apprunner.v1.RemoveVMNICRequest
+	(*RemoveVMNICResponse)(nil),              // 52: apprunner.v1.RemoveVMNICResponse
+	(*AddVMDiskRequest)(nil),                 // 53: apprunner.v1.AddVMDiskRequest
+	(*AddVMDiskResponse)(nil),                // 54: apprunner.v1.AddVMDiskResponse
+	(*RemoveVMDiskRequest)(nil),              // 55: apprunner.v1.RemoveVMDiskRequest
+	(*RemoveVMDiskResponse)(nil),             // 56: apprunner.v1.RemoveVMDiskResponse
+	(*AddVMCDROMRequest)(nil),                // 57: apprunner.v1.AddVMCDROMRequest
+	(*AddVMCDROMResponse)(nil),               // 58: apprunner.v1.AddVMCDROMResponse
+	(*UpdateVMCDROMRequest)(nil),             // 59: apprunner.v1.UpdateVMCDROMRequest
+	(*UpdateVMCDROMResponse)(nil),            // 60: apprunner.v1.UpdateVMCDROMResponse
+	(*RemoveVMCDROMRequest)(nil),             // 61: apprunner.v1.RemoveVMCDROMRequest
+	(*RemoveVMCDROMResponse)(nil),            // 62: apprunner.v1.RemoveVMCDROMResponse
+	(*ConfigureVMCloudInitRequest)(nil),      // 63: apprunner.v1.ConfigureVMCloudInitRequest
+	(*ConfigureVMCloudInitResponse)(nil),     // 64: apprunner.v1.ConfigureVMCloudInitResponse
+	(*ConfigureVMIPMIRequest)(nil),           // 65: apprunner.v1.ConfigureVMIPMIRequest
+	(*ConfigureVMIPMIResponse)(nil),          // 66: apprunner.v1.ConfigureVMIPMIResponse
+	(*DeleteVMRequest)(nil),                  // 67: apprunner.v1.DeleteVMRequest
+	(*DeleteVMResponse)(nil),                 // 68: apprunner.v1.DeleteVMResponse
+	(*NetworkDiagnostic)(nil),                // 69: apprunner.v1.NetworkDiagnostic
+	(*UserIdentity)(nil),                     // 70: apprunner.v1.UserIdentity
+	(*NetworkInterface)(nil),                 // 71: apprunner.v1.NetworkInterface
+	(*WorkloadAttachment)(nil),               // 72: apprunner.v1.WorkloadAttachment
+	(*NetworkBridge)(nil),                    // 73: apprunner.v1.NetworkBridge
+	(*BridgeDHCPStatus)(nil),                 // 74: apprunner.v1.BridgeDHCPStatus
+	(*DHCPLease)(nil),                        // 75: apprunner.v1.DHCPLease
+	(*PendingNetworkChange)(nil),             // 76: apprunner.v1.PendingNetworkChange
+	(*NetworkingStatus)(nil),                 // 77: apprunner.v1.NetworkingStatus
+	(*GetNetworkingStatusRequest)(nil),       // 78: apprunner.v1.GetNetworkingStatusRequest
+	(*GetNetworkingStatusResponse)(nil),      // 79: apprunner.v1.GetNetworkingStatusResponse
+	(*ApplyNetworkChangeRequest)(nil),        // 80: apprunner.v1.ApplyNetworkChangeRequest
+	(*ApplyNetworkChangeResponse)(nil),       // 81: apprunner.v1.ApplyNetworkChangeResponse
+	(*ConfirmNetworkChangeRequest)(nil),      // 82: apprunner.v1.ConfirmNetworkChangeRequest
+	(*ConfirmNetworkChangeResponse)(nil),     // 83: apprunner.v1.ConfirmNetworkChangeResponse
+	(*RevertNetworkChangeRequest)(nil),       // 84: apprunner.v1.RevertNetworkChangeRequest
+	(*RevertNetworkChangeResponse)(nil),      // 85: apprunner.v1.RevertNetworkChangeResponse
+	(*ConfigureBridgeRequest)(nil),           // 86: apprunner.v1.ConfigureBridgeRequest
+	(*ConfigureBridgeResponse)(nil),          // 87: apprunner.v1.ConfigureBridgeResponse
+	(*ListBridgeLeasesRequest)(nil),          // 88: apprunner.v1.ListBridgeLeasesRequest
+	(*ListBridgeLeasesResponse)(nil),         // 89: apprunner.v1.ListBridgeLeasesResponse
+	(*ClearBridgeDHCPLeasesRequest)(nil),     // 90: apprunner.v1.ClearBridgeDHCPLeasesRequest
+	(*ClearBridgeDHCPLeasesResponse)(nil),    // 91: apprunner.v1.ClearBridgeDHCPLeasesResponse
+	(*DeleteBridgeDHCPLeaseRequest)(nil),     // 92: apprunner.v1.DeleteBridgeDHCPLeaseRequest
+	(*DeleteBridgeDHCPLeaseResponse)(nil),    // 93: apprunner.v1.DeleteBridgeDHCPLeaseResponse
+	(*SetBridgeDHCPStaticLeaseRequest)(nil),  // 94: apprunner.v1.SetBridgeDHCPStaticLeaseRequest
+	(*SetBridgeDHCPStaticLeaseResponse)(nil), // 95: apprunner.v1.SetBridgeDHCPStaticLeaseResponse
+	(*CloudInitTemplate)(nil),                // 96: apprunner.v1.CloudInitTemplate
+	(*ListCloudInitTemplatesRequest)(nil),    // 97: apprunner.v1.ListCloudInitTemplatesRequest
+	(*ListCloudInitTemplatesResponse)(nil),   // 98: apprunner.v1.ListCloudInitTemplatesResponse
+	(*CreateCloudInitTemplateRequest)(nil),   // 99: apprunner.v1.CreateCloudInitTemplateRequest
+	(*CreateCloudInitTemplateResponse)(nil),  // 100: apprunner.v1.CreateCloudInitTemplateResponse
+	(*UpdateCloudInitTemplateRequest)(nil),   // 101: apprunner.v1.UpdateCloudInitTemplateRequest
+	(*UpdateCloudInitTemplateResponse)(nil),  // 102: apprunner.v1.UpdateCloudInitTemplateResponse
+	(*DeleteCloudInitTemplateRequest)(nil),   // 103: apprunner.v1.DeleteCloudInitTemplateRequest
+	(*DeleteCloudInitTemplateResponse)(nil),  // 104: apprunner.v1.DeleteCloudInitTemplateResponse
 }
 var file_apprunner_v1_app_runner_proto_depIdxs = []int32{
 	2,   // 0: apprunner.v1.VirtualMachine.firmware:type_name -> apprunner.v1.VMFirmware
 	0,   // 1: apprunner.v1.VirtualMachine.status:type_name -> apprunner.v1.VMStatus
-	7,   // 2: apprunner.v1.VirtualMachine.disks:type_name -> apprunner.v1.VMDisk
-	8,   // 3: apprunner.v1.VirtualMachine.cdroms:type_name -> apprunner.v1.VMCDROM
-	9,   // 4: apprunner.v1.VirtualMachine.nics:type_name -> apprunner.v1.VMNIC
-	13,  // 5: apprunner.v1.VirtualMachine.cloud_init:type_name -> apprunner.v1.VMCloudInit
-	14,  // 6: apprunner.v1.VirtualMachine.ipmi:type_name -> apprunner.v1.VMIPMIStatus
-	1,   // 7: apprunner.v1.VMNIC.mode:type_name -> apprunner.v1.NetworkMode
-	1,   // 8: apprunner.v1.VMNICSpec.mode:type_name -> apprunner.v1.NetworkMode
-	15,  // 9: apprunner.v1.GetHostStatusResponse.status:type_name -> apprunner.v1.HostStatus
-	16,  // 10: apprunner.v1.ListISOsResponse.images:type_name -> apprunner.v1.ISOImage
-	21,  // 11: apprunner.v1.ListDiskImagesResponse.images:type_name -> apprunner.v1.DiskImage
-	3,   // 12: apprunner.v1.StorageEntry.kind:type_name -> apprunner.v1.StorageEntryKind
-	24,  // 13: apprunner.v1.StorageEntry.children:type_name -> apprunner.v1.StorageEntry
-	24,  // 14: apprunner.v1.StorageRoot.entries:type_name -> apprunner.v1.StorageEntry
-	25,  // 15: apprunner.v1.ListStorageResponse.roots:type_name -> apprunner.v1.StorageRoot
-	24,  // 16: apprunner.v1.DownloadStorageFileResponse.file:type_name -> apprunner.v1.StorageEntry
-	6,   // 17: apprunner.v1.ListVMsResponse.virtual_machines:type_name -> apprunner.v1.VirtualMachine
-	6,   // 18: apprunner.v1.GetVMResponse.virtual_machine:type_name -> apprunner.v1.VirtualMachine
-	2,   // 19: apprunner.v1.CreateVMRequest.firmware:type_name -> apprunner.v1.VMFirmware
-	10,  // 20: apprunner.v1.CreateVMRequest.disks:type_name -> apprunner.v1.VMDiskSpec
-	11,  // 21: apprunner.v1.CreateVMRequest.cdroms:type_name -> apprunner.v1.VMCDROMSpec
-	12,  // 22: apprunner.v1.CreateVMRequest.nics:type_name -> apprunner.v1.VMNICSpec
-	6,   // 23: apprunner.v1.CreateVMResponse.virtual_machine:type_name -> apprunner.v1.VirtualMachine
-	6,   // 24: apprunner.v1.CloneVMResponse.virtual_machine:type_name -> apprunner.v1.VirtualMachine
-	6,   // 25: apprunner.v1.StartVMResponse.virtual_machine:type_name -> apprunner.v1.VirtualMachine
-	6,   // 26: apprunner.v1.StopVMResponse.virtual_machine:type_name -> apprunner.v1.VirtualMachine
-	6,   // 27: apprunner.v1.RebootVMResponse.virtual_machine:type_name -> apprunner.v1.VirtualMachine
-	6,   // 28: apprunner.v1.UpdateVMResponse.virtual_machine:type_name -> apprunner.v1.VirtualMachine
-	12,  // 29: apprunner.v1.AddVMNICRequest.nic:type_name -> apprunner.v1.VMNICSpec
-	6,   // 30: apprunner.v1.AddVMNICResponse.virtual_machine:type_name -> apprunner.v1.VirtualMachine
-	12,  // 31: apprunner.v1.UpdateVMNICRequest.nic:type_name -> apprunner.v1.VMNICSpec
-	6,   // 32: apprunner.v1.UpdateVMNICResponse.virtual_machine:type_name -> apprunner.v1.VirtualMachine
-	6,   // 33: apprunner.v1.RemoveVMNICResponse.virtual_machine:type_name -> apprunner.v1.VirtualMachine
-	10,  // 34: apprunner.v1.AddVMDiskRequest.disk:type_name -> apprunner.v1.VMDiskSpec
-	6,   // 35: apprunner.v1.AddVMDiskResponse.virtual_machine:type_name -> apprunner.v1.VirtualMachine
-	6,   // 36: apprunner.v1.RemoveVMDiskResponse.virtual_machine:type_name -> apprunner.v1.VirtualMachine
-	6,   // 37: apprunner.v1.AddVMCDROMResponse.virtual_machine:type_name -> apprunner.v1.VirtualMachine
-	6,   // 38: apprunner.v1.UpdateVMCDROMResponse.virtual_machine:type_name -> apprunner.v1.VirtualMachine
-	6,   // 39: apprunner.v1.RemoveVMCDROMResponse.virtual_machine:type_name -> apprunner.v1.VirtualMachine
-	6,   // 40: apprunner.v1.ConfigureVMCloudInitResponse.virtual_machine:type_name -> apprunner.v1.VirtualMachine
-	6,   // 41: apprunner.v1.ConfigureVMIPMIResponse.virtual_machine:type_name -> apprunner.v1.VirtualMachine
-	4,   // 42: apprunner.v1.NetworkDiagnostic.status:type_name -> apprunner.v1.DiagnosticStatus
-	71,  // 43: apprunner.v1.NetworkBridge.workloads:type_name -> apprunner.v1.WorkloadAttachment
-	68,  // 44: apprunner.v1.NetworkBridge.diagnostics:type_name -> apprunner.v1.NetworkDiagnostic
-	73,  // 45: apprunner.v1.NetworkBridge.dhcp:type_name -> apprunner.v1.BridgeDHCPStatus
-	74,  // 46: apprunner.v1.BridgeDHCPStatus.leases:type_name -> apprunner.v1.DHCPLease
-	69,  // 47: apprunner.v1.NetworkingStatus.user:type_name -> apprunner.v1.UserIdentity
-	68,  // 48: apprunner.v1.NetworkingStatus.diagnostics:type_name -> apprunner.v1.NetworkDiagnostic
-	72,  // 49: apprunner.v1.NetworkingStatus.bridges:type_name -> apprunner.v1.NetworkBridge
-	70,  // 50: apprunner.v1.NetworkingStatus.interfaces:type_name -> apprunner.v1.NetworkInterface
-	75,  // 51: apprunner.v1.NetworkingStatus.pending_change:type_name -> apprunner.v1.PendingNetworkChange
-	76,  // 52: apprunner.v1.GetNetworkingStatusResponse.status:type_name -> apprunner.v1.NetworkingStatus
-	5,   // 53: apprunner.v1.ApplyNetworkChangeRequest.type:type_name -> apprunner.v1.NetworkChangeType
-	75,  // 54: apprunner.v1.ApplyNetworkChangeResponse.pending_change:type_name -> apprunner.v1.PendingNetworkChange
-	76,  // 55: apprunner.v1.ConfirmNetworkChangeResponse.status:type_name -> apprunner.v1.NetworkingStatus
-	76,  // 56: apprunner.v1.RevertNetworkChangeResponse.status:type_name -> apprunner.v1.NetworkingStatus
-	76,  // 57: apprunner.v1.ConfigureBridgeResponse.status:type_name -> apprunner.v1.NetworkingStatus
-	74,  // 58: apprunner.v1.ListBridgeLeasesResponse.leases:type_name -> apprunner.v1.DHCPLease
-	76,  // 59: apprunner.v1.ClearBridgeDHCPLeasesResponse.status:type_name -> apprunner.v1.NetworkingStatus
-	76,  // 60: apprunner.v1.DeleteBridgeDHCPLeaseResponse.status:type_name -> apprunner.v1.NetworkingStatus
-	76,  // 61: apprunner.v1.SetBridgeDHCPStaticLeaseResponse.status:type_name -> apprunner.v1.NetworkingStatus
-	95,  // 62: apprunner.v1.ListCloudInitTemplatesResponse.templates:type_name -> apprunner.v1.CloudInitTemplate
-	95,  // 63: apprunner.v1.CreateCloudInitTemplateResponse.template:type_name -> apprunner.v1.CloudInitTemplate
-	95,  // 64: apprunner.v1.UpdateCloudInitTemplateResponse.template:type_name -> apprunner.v1.CloudInitTemplate
-	17,  // 65: apprunner.v1.AppRunnerService.GetHostStatus:input_type -> apprunner.v1.GetHostStatusRequest
-	19,  // 66: apprunner.v1.AppRunnerService.ListISOs:input_type -> apprunner.v1.ListISOsRequest
-	22,  // 67: apprunner.v1.AppRunnerService.ListDiskImages:input_type -> apprunner.v1.ListDiskImagesRequest
-	26,  // 68: apprunner.v1.AppRunnerService.ListStorage:input_type -> apprunner.v1.ListStorageRequest
-	28,  // 69: apprunner.v1.AppRunnerService.DownloadStorageFile:input_type -> apprunner.v1.DownloadStorageFileRequest
-	30,  // 70: apprunner.v1.AppRunnerService.ListVMs:input_type -> apprunner.v1.ListVMsRequest
-	32,  // 71: apprunner.v1.AppRunnerService.GetVM:input_type -> apprunner.v1.GetVMRequest
-	34,  // 72: apprunner.v1.AppRunnerService.CreateVM:input_type -> apprunner.v1.CreateVMRequest
-	36,  // 73: apprunner.v1.AppRunnerService.CloneVM:input_type -> apprunner.v1.CloneVMRequest
-	38,  // 74: apprunner.v1.AppRunnerService.StartVM:input_type -> apprunner.v1.StartVMRequest
-	40,  // 75: apprunner.v1.AppRunnerService.StopVM:input_type -> apprunner.v1.StopVMRequest
-	42,  // 76: apprunner.v1.AppRunnerService.RebootVM:input_type -> apprunner.v1.RebootVMRequest
-	44,  // 77: apprunner.v1.AppRunnerService.UpdateVM:input_type -> apprunner.v1.UpdateVMRequest
-	46,  // 78: apprunner.v1.AppRunnerService.AddVMNIC:input_type -> apprunner.v1.AddVMNICRequest
-	48,  // 79: apprunner.v1.AppRunnerService.UpdateVMNIC:input_type -> apprunner.v1.UpdateVMNICRequest
-	50,  // 80: apprunner.v1.AppRunnerService.RemoveVMNIC:input_type -> apprunner.v1.RemoveVMNICRequest
-	52,  // 81: apprunner.v1.AppRunnerService.AddVMDisk:input_type -> apprunner.v1.AddVMDiskRequest
-	54,  // 82: apprunner.v1.AppRunnerService.RemoveVMDisk:input_type -> apprunner.v1.RemoveVMDiskRequest
-	56,  // 83: apprunner.v1.AppRunnerService.AddVMCDROM:input_type -> apprunner.v1.AddVMCDROMRequest
-	58,  // 84: apprunner.v1.AppRunnerService.UpdateVMCDROM:input_type -> apprunner.v1.UpdateVMCDROMRequest
-	60,  // 85: apprunner.v1.AppRunnerService.RemoveVMCDROM:input_type -> apprunner.v1.RemoveVMCDROMRequest
-	62,  // 86: apprunner.v1.AppRunnerService.ConfigureVMCloudInit:input_type -> apprunner.v1.ConfigureVMCloudInitRequest
-	64,  // 87: apprunner.v1.AppRunnerService.ConfigureVMIPMI:input_type -> apprunner.v1.ConfigureVMIPMIRequest
-	66,  // 88: apprunner.v1.AppRunnerService.DeleteVM:input_type -> apprunner.v1.DeleteVMRequest
-	77,  // 89: apprunner.v1.AppRunnerService.GetNetworkingStatus:input_type -> apprunner.v1.GetNetworkingStatusRequest
-	79,  // 90: apprunner.v1.AppRunnerService.ApplyNetworkChange:input_type -> apprunner.v1.ApplyNetworkChangeRequest
-	81,  // 91: apprunner.v1.AppRunnerService.ConfirmNetworkChange:input_type -> apprunner.v1.ConfirmNetworkChangeRequest
-	83,  // 92: apprunner.v1.AppRunnerService.RevertNetworkChange:input_type -> apprunner.v1.RevertNetworkChangeRequest
-	85,  // 93: apprunner.v1.AppRunnerService.ConfigureBridge:input_type -> apprunner.v1.ConfigureBridgeRequest
-	87,  // 94: apprunner.v1.AppRunnerService.ListBridgeLeases:input_type -> apprunner.v1.ListBridgeLeasesRequest
-	89,  // 95: apprunner.v1.AppRunnerService.ClearBridgeDHCPLeases:input_type -> apprunner.v1.ClearBridgeDHCPLeasesRequest
-	91,  // 96: apprunner.v1.AppRunnerService.DeleteBridgeDHCPLease:input_type -> apprunner.v1.DeleteBridgeDHCPLeaseRequest
-	93,  // 97: apprunner.v1.AppRunnerService.SetBridgeDHCPStaticLease:input_type -> apprunner.v1.SetBridgeDHCPStaticLeaseRequest
-	96,  // 98: apprunner.v1.AppRunnerService.ListCloudInitTemplates:input_type -> apprunner.v1.ListCloudInitTemplatesRequest
-	98,  // 99: apprunner.v1.AppRunnerService.CreateCloudInitTemplate:input_type -> apprunner.v1.CreateCloudInitTemplateRequest
-	100, // 100: apprunner.v1.AppRunnerService.UpdateCloudInitTemplate:input_type -> apprunner.v1.UpdateCloudInitTemplateRequest
-	102, // 101: apprunner.v1.AppRunnerService.DeleteCloudInitTemplate:input_type -> apprunner.v1.DeleteCloudInitTemplateRequest
-	18,  // 102: apprunner.v1.AppRunnerService.GetHostStatus:output_type -> apprunner.v1.GetHostStatusResponse
-	20,  // 103: apprunner.v1.AppRunnerService.ListISOs:output_type -> apprunner.v1.ListISOsResponse
-	23,  // 104: apprunner.v1.AppRunnerService.ListDiskImages:output_type -> apprunner.v1.ListDiskImagesResponse
-	27,  // 105: apprunner.v1.AppRunnerService.ListStorage:output_type -> apprunner.v1.ListStorageResponse
-	29,  // 106: apprunner.v1.AppRunnerService.DownloadStorageFile:output_type -> apprunner.v1.DownloadStorageFileResponse
-	31,  // 107: apprunner.v1.AppRunnerService.ListVMs:output_type -> apprunner.v1.ListVMsResponse
-	33,  // 108: apprunner.v1.AppRunnerService.GetVM:output_type -> apprunner.v1.GetVMResponse
-	35,  // 109: apprunner.v1.AppRunnerService.CreateVM:output_type -> apprunner.v1.CreateVMResponse
-	37,  // 110: apprunner.v1.AppRunnerService.CloneVM:output_type -> apprunner.v1.CloneVMResponse
-	39,  // 111: apprunner.v1.AppRunnerService.StartVM:output_type -> apprunner.v1.StartVMResponse
-	41,  // 112: apprunner.v1.AppRunnerService.StopVM:output_type -> apprunner.v1.StopVMResponse
-	43,  // 113: apprunner.v1.AppRunnerService.RebootVM:output_type -> apprunner.v1.RebootVMResponse
-	45,  // 114: apprunner.v1.AppRunnerService.UpdateVM:output_type -> apprunner.v1.UpdateVMResponse
-	47,  // 115: apprunner.v1.AppRunnerService.AddVMNIC:output_type -> apprunner.v1.AddVMNICResponse
-	49,  // 116: apprunner.v1.AppRunnerService.UpdateVMNIC:output_type -> apprunner.v1.UpdateVMNICResponse
-	51,  // 117: apprunner.v1.AppRunnerService.RemoveVMNIC:output_type -> apprunner.v1.RemoveVMNICResponse
-	53,  // 118: apprunner.v1.AppRunnerService.AddVMDisk:output_type -> apprunner.v1.AddVMDiskResponse
-	55,  // 119: apprunner.v1.AppRunnerService.RemoveVMDisk:output_type -> apprunner.v1.RemoveVMDiskResponse
-	57,  // 120: apprunner.v1.AppRunnerService.AddVMCDROM:output_type -> apprunner.v1.AddVMCDROMResponse
-	59,  // 121: apprunner.v1.AppRunnerService.UpdateVMCDROM:output_type -> apprunner.v1.UpdateVMCDROMResponse
-	61,  // 122: apprunner.v1.AppRunnerService.RemoveVMCDROM:output_type -> apprunner.v1.RemoveVMCDROMResponse
-	63,  // 123: apprunner.v1.AppRunnerService.ConfigureVMCloudInit:output_type -> apprunner.v1.ConfigureVMCloudInitResponse
-	65,  // 124: apprunner.v1.AppRunnerService.ConfigureVMIPMI:output_type -> apprunner.v1.ConfigureVMIPMIResponse
-	67,  // 125: apprunner.v1.AppRunnerService.DeleteVM:output_type -> apprunner.v1.DeleteVMResponse
-	78,  // 126: apprunner.v1.AppRunnerService.GetNetworkingStatus:output_type -> apprunner.v1.GetNetworkingStatusResponse
-	80,  // 127: apprunner.v1.AppRunnerService.ApplyNetworkChange:output_type -> apprunner.v1.ApplyNetworkChangeResponse
-	82,  // 128: apprunner.v1.AppRunnerService.ConfirmNetworkChange:output_type -> apprunner.v1.ConfirmNetworkChangeResponse
-	84,  // 129: apprunner.v1.AppRunnerService.RevertNetworkChange:output_type -> apprunner.v1.RevertNetworkChangeResponse
-	86,  // 130: apprunner.v1.AppRunnerService.ConfigureBridge:output_type -> apprunner.v1.ConfigureBridgeResponse
-	88,  // 131: apprunner.v1.AppRunnerService.ListBridgeLeases:output_type -> apprunner.v1.ListBridgeLeasesResponse
-	90,  // 132: apprunner.v1.AppRunnerService.ClearBridgeDHCPLeases:output_type -> apprunner.v1.ClearBridgeDHCPLeasesResponse
-	92,  // 133: apprunner.v1.AppRunnerService.DeleteBridgeDHCPLease:output_type -> apprunner.v1.DeleteBridgeDHCPLeaseResponse
-	94,  // 134: apprunner.v1.AppRunnerService.SetBridgeDHCPStaticLease:output_type -> apprunner.v1.SetBridgeDHCPStaticLeaseResponse
-	97,  // 135: apprunner.v1.AppRunnerService.ListCloudInitTemplates:output_type -> apprunner.v1.ListCloudInitTemplatesResponse
-	99,  // 136: apprunner.v1.AppRunnerService.CreateCloudInitTemplate:output_type -> apprunner.v1.CreateCloudInitTemplateResponse
-	101, // 137: apprunner.v1.AppRunnerService.UpdateCloudInitTemplate:output_type -> apprunner.v1.UpdateCloudInitTemplateResponse
-	103, // 138: apprunner.v1.AppRunnerService.DeleteCloudInitTemplate:output_type -> apprunner.v1.DeleteCloudInitTemplateResponse
-	102, // [102:139] is the sub-list for method output_type
-	65,  // [65:102] is the sub-list for method input_type
-	65,  // [65:65] is the sub-list for extension type_name
-	65,  // [65:65] is the sub-list for extension extendee
-	0,   // [0:65] is the sub-list for field type_name
+	8,   // 2: apprunner.v1.VirtualMachine.disks:type_name -> apprunner.v1.VMDisk
+	9,   // 3: apprunner.v1.VirtualMachine.cdroms:type_name -> apprunner.v1.VMCDROM
+	10,  // 4: apprunner.v1.VirtualMachine.nics:type_name -> apprunner.v1.VMNIC
+	14,  // 5: apprunner.v1.VirtualMachine.cloud_init:type_name -> apprunner.v1.VMCloudInit
+	15,  // 6: apprunner.v1.VirtualMachine.ipmi:type_name -> apprunner.v1.VMIPMIStatus
+	3,   // 7: apprunner.v1.VMDisk.bus:type_name -> apprunner.v1.DiskBus
+	1,   // 8: apprunner.v1.VMNIC.mode:type_name -> apprunner.v1.NetworkMode
+	3,   // 9: apprunner.v1.VMDiskSpec.bus:type_name -> apprunner.v1.DiskBus
+	1,   // 10: apprunner.v1.VMNICSpec.mode:type_name -> apprunner.v1.NetworkMode
+	16,  // 11: apprunner.v1.GetHostStatusResponse.status:type_name -> apprunner.v1.HostStatus
+	17,  // 12: apprunner.v1.ListISOsResponse.images:type_name -> apprunner.v1.ISOImage
+	22,  // 13: apprunner.v1.ListDiskImagesResponse.images:type_name -> apprunner.v1.DiskImage
+	4,   // 14: apprunner.v1.StorageEntry.kind:type_name -> apprunner.v1.StorageEntryKind
+	25,  // 15: apprunner.v1.StorageEntry.children:type_name -> apprunner.v1.StorageEntry
+	25,  // 16: apprunner.v1.StorageRoot.entries:type_name -> apprunner.v1.StorageEntry
+	26,  // 17: apprunner.v1.ListStorageResponse.roots:type_name -> apprunner.v1.StorageRoot
+	25,  // 18: apprunner.v1.DownloadStorageFileResponse.file:type_name -> apprunner.v1.StorageEntry
+	7,   // 19: apprunner.v1.ListVMsResponse.virtual_machines:type_name -> apprunner.v1.VirtualMachine
+	7,   // 20: apprunner.v1.GetVMResponse.virtual_machine:type_name -> apprunner.v1.VirtualMachine
+	2,   // 21: apprunner.v1.CreateVMRequest.firmware:type_name -> apprunner.v1.VMFirmware
+	11,  // 22: apprunner.v1.CreateVMRequest.disks:type_name -> apprunner.v1.VMDiskSpec
+	12,  // 23: apprunner.v1.CreateVMRequest.cdroms:type_name -> apprunner.v1.VMCDROMSpec
+	13,  // 24: apprunner.v1.CreateVMRequest.nics:type_name -> apprunner.v1.VMNICSpec
+	7,   // 25: apprunner.v1.CreateVMResponse.virtual_machine:type_name -> apprunner.v1.VirtualMachine
+	7,   // 26: apprunner.v1.CloneVMResponse.virtual_machine:type_name -> apprunner.v1.VirtualMachine
+	7,   // 27: apprunner.v1.StartVMResponse.virtual_machine:type_name -> apprunner.v1.VirtualMachine
+	7,   // 28: apprunner.v1.StopVMResponse.virtual_machine:type_name -> apprunner.v1.VirtualMachine
+	7,   // 29: apprunner.v1.RebootVMResponse.virtual_machine:type_name -> apprunner.v1.VirtualMachine
+	7,   // 30: apprunner.v1.UpdateVMResponse.virtual_machine:type_name -> apprunner.v1.VirtualMachine
+	13,  // 31: apprunner.v1.AddVMNICRequest.nic:type_name -> apprunner.v1.VMNICSpec
+	7,   // 32: apprunner.v1.AddVMNICResponse.virtual_machine:type_name -> apprunner.v1.VirtualMachine
+	13,  // 33: apprunner.v1.UpdateVMNICRequest.nic:type_name -> apprunner.v1.VMNICSpec
+	7,   // 34: apprunner.v1.UpdateVMNICResponse.virtual_machine:type_name -> apprunner.v1.VirtualMachine
+	7,   // 35: apprunner.v1.RemoveVMNICResponse.virtual_machine:type_name -> apprunner.v1.VirtualMachine
+	11,  // 36: apprunner.v1.AddVMDiskRequest.disk:type_name -> apprunner.v1.VMDiskSpec
+	7,   // 37: apprunner.v1.AddVMDiskResponse.virtual_machine:type_name -> apprunner.v1.VirtualMachine
+	7,   // 38: apprunner.v1.RemoveVMDiskResponse.virtual_machine:type_name -> apprunner.v1.VirtualMachine
+	7,   // 39: apprunner.v1.AddVMCDROMResponse.virtual_machine:type_name -> apprunner.v1.VirtualMachine
+	7,   // 40: apprunner.v1.UpdateVMCDROMResponse.virtual_machine:type_name -> apprunner.v1.VirtualMachine
+	7,   // 41: apprunner.v1.RemoveVMCDROMResponse.virtual_machine:type_name -> apprunner.v1.VirtualMachine
+	7,   // 42: apprunner.v1.ConfigureVMCloudInitResponse.virtual_machine:type_name -> apprunner.v1.VirtualMachine
+	7,   // 43: apprunner.v1.ConfigureVMIPMIResponse.virtual_machine:type_name -> apprunner.v1.VirtualMachine
+	5,   // 44: apprunner.v1.NetworkDiagnostic.status:type_name -> apprunner.v1.DiagnosticStatus
+	72,  // 45: apprunner.v1.NetworkBridge.workloads:type_name -> apprunner.v1.WorkloadAttachment
+	69,  // 46: apprunner.v1.NetworkBridge.diagnostics:type_name -> apprunner.v1.NetworkDiagnostic
+	74,  // 47: apprunner.v1.NetworkBridge.dhcp:type_name -> apprunner.v1.BridgeDHCPStatus
+	75,  // 48: apprunner.v1.BridgeDHCPStatus.leases:type_name -> apprunner.v1.DHCPLease
+	70,  // 49: apprunner.v1.NetworkingStatus.user:type_name -> apprunner.v1.UserIdentity
+	69,  // 50: apprunner.v1.NetworkingStatus.diagnostics:type_name -> apprunner.v1.NetworkDiagnostic
+	73,  // 51: apprunner.v1.NetworkingStatus.bridges:type_name -> apprunner.v1.NetworkBridge
+	71,  // 52: apprunner.v1.NetworkingStatus.interfaces:type_name -> apprunner.v1.NetworkInterface
+	76,  // 53: apprunner.v1.NetworkingStatus.pending_change:type_name -> apprunner.v1.PendingNetworkChange
+	77,  // 54: apprunner.v1.GetNetworkingStatusResponse.status:type_name -> apprunner.v1.NetworkingStatus
+	6,   // 55: apprunner.v1.ApplyNetworkChangeRequest.type:type_name -> apprunner.v1.NetworkChangeType
+	76,  // 56: apprunner.v1.ApplyNetworkChangeResponse.pending_change:type_name -> apprunner.v1.PendingNetworkChange
+	77,  // 57: apprunner.v1.ConfirmNetworkChangeResponse.status:type_name -> apprunner.v1.NetworkingStatus
+	77,  // 58: apprunner.v1.RevertNetworkChangeResponse.status:type_name -> apprunner.v1.NetworkingStatus
+	77,  // 59: apprunner.v1.ConfigureBridgeResponse.status:type_name -> apprunner.v1.NetworkingStatus
+	75,  // 60: apprunner.v1.ListBridgeLeasesResponse.leases:type_name -> apprunner.v1.DHCPLease
+	77,  // 61: apprunner.v1.ClearBridgeDHCPLeasesResponse.status:type_name -> apprunner.v1.NetworkingStatus
+	77,  // 62: apprunner.v1.DeleteBridgeDHCPLeaseResponse.status:type_name -> apprunner.v1.NetworkingStatus
+	77,  // 63: apprunner.v1.SetBridgeDHCPStaticLeaseResponse.status:type_name -> apprunner.v1.NetworkingStatus
+	96,  // 64: apprunner.v1.ListCloudInitTemplatesResponse.templates:type_name -> apprunner.v1.CloudInitTemplate
+	96,  // 65: apprunner.v1.CreateCloudInitTemplateResponse.template:type_name -> apprunner.v1.CloudInitTemplate
+	96,  // 66: apprunner.v1.UpdateCloudInitTemplateResponse.template:type_name -> apprunner.v1.CloudInitTemplate
+	18,  // 67: apprunner.v1.AppRunnerService.GetHostStatus:input_type -> apprunner.v1.GetHostStatusRequest
+	20,  // 68: apprunner.v1.AppRunnerService.ListISOs:input_type -> apprunner.v1.ListISOsRequest
+	23,  // 69: apprunner.v1.AppRunnerService.ListDiskImages:input_type -> apprunner.v1.ListDiskImagesRequest
+	27,  // 70: apprunner.v1.AppRunnerService.ListStorage:input_type -> apprunner.v1.ListStorageRequest
+	29,  // 71: apprunner.v1.AppRunnerService.DownloadStorageFile:input_type -> apprunner.v1.DownloadStorageFileRequest
+	31,  // 72: apprunner.v1.AppRunnerService.ListVMs:input_type -> apprunner.v1.ListVMsRequest
+	33,  // 73: apprunner.v1.AppRunnerService.GetVM:input_type -> apprunner.v1.GetVMRequest
+	35,  // 74: apprunner.v1.AppRunnerService.CreateVM:input_type -> apprunner.v1.CreateVMRequest
+	37,  // 75: apprunner.v1.AppRunnerService.CloneVM:input_type -> apprunner.v1.CloneVMRequest
+	39,  // 76: apprunner.v1.AppRunnerService.StartVM:input_type -> apprunner.v1.StartVMRequest
+	41,  // 77: apprunner.v1.AppRunnerService.StopVM:input_type -> apprunner.v1.StopVMRequest
+	43,  // 78: apprunner.v1.AppRunnerService.RebootVM:input_type -> apprunner.v1.RebootVMRequest
+	45,  // 79: apprunner.v1.AppRunnerService.UpdateVM:input_type -> apprunner.v1.UpdateVMRequest
+	47,  // 80: apprunner.v1.AppRunnerService.AddVMNIC:input_type -> apprunner.v1.AddVMNICRequest
+	49,  // 81: apprunner.v1.AppRunnerService.UpdateVMNIC:input_type -> apprunner.v1.UpdateVMNICRequest
+	51,  // 82: apprunner.v1.AppRunnerService.RemoveVMNIC:input_type -> apprunner.v1.RemoveVMNICRequest
+	53,  // 83: apprunner.v1.AppRunnerService.AddVMDisk:input_type -> apprunner.v1.AddVMDiskRequest
+	55,  // 84: apprunner.v1.AppRunnerService.RemoveVMDisk:input_type -> apprunner.v1.RemoveVMDiskRequest
+	57,  // 85: apprunner.v1.AppRunnerService.AddVMCDROM:input_type -> apprunner.v1.AddVMCDROMRequest
+	59,  // 86: apprunner.v1.AppRunnerService.UpdateVMCDROM:input_type -> apprunner.v1.UpdateVMCDROMRequest
+	61,  // 87: apprunner.v1.AppRunnerService.RemoveVMCDROM:input_type -> apprunner.v1.RemoveVMCDROMRequest
+	63,  // 88: apprunner.v1.AppRunnerService.ConfigureVMCloudInit:input_type -> apprunner.v1.ConfigureVMCloudInitRequest
+	65,  // 89: apprunner.v1.AppRunnerService.ConfigureVMIPMI:input_type -> apprunner.v1.ConfigureVMIPMIRequest
+	67,  // 90: apprunner.v1.AppRunnerService.DeleteVM:input_type -> apprunner.v1.DeleteVMRequest
+	78,  // 91: apprunner.v1.AppRunnerService.GetNetworkingStatus:input_type -> apprunner.v1.GetNetworkingStatusRequest
+	80,  // 92: apprunner.v1.AppRunnerService.ApplyNetworkChange:input_type -> apprunner.v1.ApplyNetworkChangeRequest
+	82,  // 93: apprunner.v1.AppRunnerService.ConfirmNetworkChange:input_type -> apprunner.v1.ConfirmNetworkChangeRequest
+	84,  // 94: apprunner.v1.AppRunnerService.RevertNetworkChange:input_type -> apprunner.v1.RevertNetworkChangeRequest
+	86,  // 95: apprunner.v1.AppRunnerService.ConfigureBridge:input_type -> apprunner.v1.ConfigureBridgeRequest
+	88,  // 96: apprunner.v1.AppRunnerService.ListBridgeLeases:input_type -> apprunner.v1.ListBridgeLeasesRequest
+	90,  // 97: apprunner.v1.AppRunnerService.ClearBridgeDHCPLeases:input_type -> apprunner.v1.ClearBridgeDHCPLeasesRequest
+	92,  // 98: apprunner.v1.AppRunnerService.DeleteBridgeDHCPLease:input_type -> apprunner.v1.DeleteBridgeDHCPLeaseRequest
+	94,  // 99: apprunner.v1.AppRunnerService.SetBridgeDHCPStaticLease:input_type -> apprunner.v1.SetBridgeDHCPStaticLeaseRequest
+	97,  // 100: apprunner.v1.AppRunnerService.ListCloudInitTemplates:input_type -> apprunner.v1.ListCloudInitTemplatesRequest
+	99,  // 101: apprunner.v1.AppRunnerService.CreateCloudInitTemplate:input_type -> apprunner.v1.CreateCloudInitTemplateRequest
+	101, // 102: apprunner.v1.AppRunnerService.UpdateCloudInitTemplate:input_type -> apprunner.v1.UpdateCloudInitTemplateRequest
+	103, // 103: apprunner.v1.AppRunnerService.DeleteCloudInitTemplate:input_type -> apprunner.v1.DeleteCloudInitTemplateRequest
+	19,  // 104: apprunner.v1.AppRunnerService.GetHostStatus:output_type -> apprunner.v1.GetHostStatusResponse
+	21,  // 105: apprunner.v1.AppRunnerService.ListISOs:output_type -> apprunner.v1.ListISOsResponse
+	24,  // 106: apprunner.v1.AppRunnerService.ListDiskImages:output_type -> apprunner.v1.ListDiskImagesResponse
+	28,  // 107: apprunner.v1.AppRunnerService.ListStorage:output_type -> apprunner.v1.ListStorageResponse
+	30,  // 108: apprunner.v1.AppRunnerService.DownloadStorageFile:output_type -> apprunner.v1.DownloadStorageFileResponse
+	32,  // 109: apprunner.v1.AppRunnerService.ListVMs:output_type -> apprunner.v1.ListVMsResponse
+	34,  // 110: apprunner.v1.AppRunnerService.GetVM:output_type -> apprunner.v1.GetVMResponse
+	36,  // 111: apprunner.v1.AppRunnerService.CreateVM:output_type -> apprunner.v1.CreateVMResponse
+	38,  // 112: apprunner.v1.AppRunnerService.CloneVM:output_type -> apprunner.v1.CloneVMResponse
+	40,  // 113: apprunner.v1.AppRunnerService.StartVM:output_type -> apprunner.v1.StartVMResponse
+	42,  // 114: apprunner.v1.AppRunnerService.StopVM:output_type -> apprunner.v1.StopVMResponse
+	44,  // 115: apprunner.v1.AppRunnerService.RebootVM:output_type -> apprunner.v1.RebootVMResponse
+	46,  // 116: apprunner.v1.AppRunnerService.UpdateVM:output_type -> apprunner.v1.UpdateVMResponse
+	48,  // 117: apprunner.v1.AppRunnerService.AddVMNIC:output_type -> apprunner.v1.AddVMNICResponse
+	50,  // 118: apprunner.v1.AppRunnerService.UpdateVMNIC:output_type -> apprunner.v1.UpdateVMNICResponse
+	52,  // 119: apprunner.v1.AppRunnerService.RemoveVMNIC:output_type -> apprunner.v1.RemoveVMNICResponse
+	54,  // 120: apprunner.v1.AppRunnerService.AddVMDisk:output_type -> apprunner.v1.AddVMDiskResponse
+	56,  // 121: apprunner.v1.AppRunnerService.RemoveVMDisk:output_type -> apprunner.v1.RemoveVMDiskResponse
+	58,  // 122: apprunner.v1.AppRunnerService.AddVMCDROM:output_type -> apprunner.v1.AddVMCDROMResponse
+	60,  // 123: apprunner.v1.AppRunnerService.UpdateVMCDROM:output_type -> apprunner.v1.UpdateVMCDROMResponse
+	62,  // 124: apprunner.v1.AppRunnerService.RemoveVMCDROM:output_type -> apprunner.v1.RemoveVMCDROMResponse
+	64,  // 125: apprunner.v1.AppRunnerService.ConfigureVMCloudInit:output_type -> apprunner.v1.ConfigureVMCloudInitResponse
+	66,  // 126: apprunner.v1.AppRunnerService.ConfigureVMIPMI:output_type -> apprunner.v1.ConfigureVMIPMIResponse
+	68,  // 127: apprunner.v1.AppRunnerService.DeleteVM:output_type -> apprunner.v1.DeleteVMResponse
+	79,  // 128: apprunner.v1.AppRunnerService.GetNetworkingStatus:output_type -> apprunner.v1.GetNetworkingStatusResponse
+	81,  // 129: apprunner.v1.AppRunnerService.ApplyNetworkChange:output_type -> apprunner.v1.ApplyNetworkChangeResponse
+	83,  // 130: apprunner.v1.AppRunnerService.ConfirmNetworkChange:output_type -> apprunner.v1.ConfirmNetworkChangeResponse
+	85,  // 131: apprunner.v1.AppRunnerService.RevertNetworkChange:output_type -> apprunner.v1.RevertNetworkChangeResponse
+	87,  // 132: apprunner.v1.AppRunnerService.ConfigureBridge:output_type -> apprunner.v1.ConfigureBridgeResponse
+	89,  // 133: apprunner.v1.AppRunnerService.ListBridgeLeases:output_type -> apprunner.v1.ListBridgeLeasesResponse
+	91,  // 134: apprunner.v1.AppRunnerService.ClearBridgeDHCPLeases:output_type -> apprunner.v1.ClearBridgeDHCPLeasesResponse
+	93,  // 135: apprunner.v1.AppRunnerService.DeleteBridgeDHCPLease:output_type -> apprunner.v1.DeleteBridgeDHCPLeaseResponse
+	95,  // 136: apprunner.v1.AppRunnerService.SetBridgeDHCPStaticLease:output_type -> apprunner.v1.SetBridgeDHCPStaticLeaseResponse
+	98,  // 137: apprunner.v1.AppRunnerService.ListCloudInitTemplates:output_type -> apprunner.v1.ListCloudInitTemplatesResponse
+	100, // 138: apprunner.v1.AppRunnerService.CreateCloudInitTemplate:output_type -> apprunner.v1.CreateCloudInitTemplateResponse
+	102, // 139: apprunner.v1.AppRunnerService.UpdateCloudInitTemplate:output_type -> apprunner.v1.UpdateCloudInitTemplateResponse
+	104, // 140: apprunner.v1.AppRunnerService.DeleteCloudInitTemplate:output_type -> apprunner.v1.DeleteCloudInitTemplateResponse
+	104, // [104:141] is the sub-list for method output_type
+	67,  // [67:104] is the sub-list for method input_type
+	67,  // [67:67] is the sub-list for extension type_name
+	67,  // [67:67] is the sub-list for extension extendee
+	0,   // [0:67] is the sub-list for field type_name
 }
 
 func init() { file_apprunner_v1_app_runner_proto_init() }
@@ -6624,7 +6722,7 @@ func file_apprunner_v1_app_runner_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_apprunner_v1_app_runner_proto_rawDesc), len(file_apprunner_v1_app_runner_proto_rawDesc)),
-			NumEnums:      6,
+			NumEnums:      7,
 			NumMessages:   98,
 			NumExtensions: 0,
 			NumServices:   1,

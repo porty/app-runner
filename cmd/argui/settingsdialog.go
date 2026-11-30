@@ -475,7 +475,14 @@ func (d *settingsDialog) load(vm *apprunnerv1.VirtualMachine) {
 		if disk.GetSourceImage() != "" {
 			backing = "iso/" + disk.GetSourceImage()
 		}
-		item := qt6.NewQTreeWidgetItem2([]string{deviceName(index, "disk"), fmt.Sprintf("%d GiB", disk.GetSizeGib()), backing, fmt.Sprintf("disk/%s-%s.qcow2", vm.GetId(), disk.GetId())})
+		size := fmt.Sprintf("%d GiB", disk.GetSizeGib())
+		if disk.GetBus() == apprunnerv1.DiskBus_DISK_BUS_NVME {
+			size += " NVMe"
+		}
+		if disk.GetSerial() != "" {
+			size += " · " + disk.GetSerial()
+		}
+		item := qt6.NewQTreeWidgetItem2([]string{deviceName(index, "disk"), size, backing, fmt.Sprintf("disk/%s-%s.qcow2", vm.GetId(), disk.GetId())})
 		setBold(item, 0)
 		setMono(item, 3)
 		setMuted(item, 3)

@@ -1013,3 +1013,72 @@ func TestOneShotIPMIBootDeviceAppliesToOneBoot(t *testing.T) {
 		t.Fatal("a boot device that could not reach the running VM was reported as applied")
 	}
 }
+
+func TestVMManagerCreatesNVMeDisksWithSerials(t *testing.T) {
+	manager, _, _ := newTestVMManager(t)
+	options := installerVMOptions("nvme")
+	options.Disks = []DiskSpec{
+		{SizeGiB: 894, Bus: DiskBusNVMe, Serial: " LAB-OS-0001 "},
+		{SizeGiB: 1788, Bus: DiskBusNVMe, Serial: "LAB-DATA-0001"},
+		{SizeGiB: 20, Bus: DiskBusNVMe},
+		{SizeGiB: 20},
+	}
+	machine, err := manager.Create(context.Background(), options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	disks := machine.Disks
+	if disks[0].Bus != DiskBusNVMe || disks[0].Serial != "LAB-OS-0001" || disks[1].Serial != "LAB-DATA-0001" {
+		t.Fatalf("NVMe disks lost their bus or serial: %#v", disks)
+	}
+	if disks[2].Serial == "" || len(disks[2].Serial) > validate.MaxDiskSerialLength || validate.DiskSerial(disks[2].Serial) != nil {
+		t.Fatalf("an NVMe disk without a serial needs a valid generated one: %#v", disks[2])
+	}
+	if disks[3].Bus != DiskBusVirtio || disks[3].Serial != "" {
+		t.Fatalf("disks default to virtio without a serial: %#v", disks[3])
+	}
+
+	machine, err = manager.AddDisk(context.Background(), machine.ID, DiskSpec{SizeGiB: 1788, Bus: DiskBusNVMe, Serial: "LAB-DATA-0002"})
+	if err != nil || machine.Disks[4].Serial != "LAB-DATA-0002" {
+		t.Fatalf("AddDisk did not attach an NVMe disk: %#v, %v", machine.Disks, err)
+	}
+	_, err = manager.AddDisk(context.Background(), machine.ID, DiskSpec{SizeGiB: 1, Bus: DiskBusNVMe, Serial: "lab-data-0002"})
+	var fieldErr *validate.FieldError
+	if !errors.As(err, &fieldErr) || fieldErr.Field != "serial" {
+		t.Fatalf("a serial already used by the VM must be rejected: %v", err)
+	}
+}
+
+func TestVMManagerRejectsInvalidDiskBusesAndSerials(t *testing.T) {
+	manager, _, _ := newTestVMManager(t)
+	for name, disks := range map[string][]DiskSpec{
+		"unknown bus":       {{SizeGiB: 1, Bus: "ide"}},
+		"serial with comma": {{SizeGiB: 1, Bus: DiskBusNVMe, Serial: "A,drive=x"}},
+		"serial too long":   {{SizeGiB: 1, Bus: DiskBusNVMe, Serial: strings.Repeat("S", 21)}},
+		"duplicate serials": {{SizeGiB: 1, Bus: DiskBusNVMe, Serial: "SAME"}, {SizeGiB: 1, Bus: DiskBusVirtio, Serial: "same"}},
+	} {
+		options := installerVMOptions("disks")
+		options.Disks = disks
+		_, err := manager.Create(context.Background(), options)
+		var fieldErr *validate.FieldError
+		if !errors.As(err, &fieldErr) {
+			t.Errorf("%s was not rejected as a field error: %v", name, err)
+		}
+	}
+}
+
+func TestStoredDisksWithoutABusLoadAsVirtio(t *testing.T) {
+	store := &memoryVMStore{vms: []VirtualMachine{{
+		ID: "old", Name: "old", CPUs: 1, MemoryMiB: 512, Status: StatusStopped,
+		Disks: []Disk{{ID: "d0", SizeGiB: 10}},
+	}}}
+	settings := config.Default(t.TempDir())
+	manager, err := NewManager(ManagerOptions{Settings: settings, Store: store, Hypervisor: newFakeHypervisor(), Capabilities: testCapabilities})
+	if err != nil {
+		t.Fatal(err)
+	}
+	machine, err := manager.Get("old")
+	if err != nil || machine.Disks[0].Bus != DiskBusVirtio || machine.Disks[0].Serial != "" {
+		t.Fatalf("stored disk did not load as virtio: %#v, %v", machine.Disks, err)
+	}
+}

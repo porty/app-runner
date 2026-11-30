@@ -22,6 +22,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import {
   createCloudInitTemplate,
   createVM,
+  diskSerialValid,
   getNetworkingStatus,
   listCloudInitTemplates,
   listDiskImages,
@@ -29,6 +30,7 @@ import {
   listVMs,
   type CloudInitTemplate,
   type CreateVMRequest,
+  type DiskBus,
   type DiskImage,
   type ISOImage,
   type NetworkingStatus,
@@ -106,7 +108,7 @@ export default function CreateVirtualMachinePage() {
   const nameExists = virtualMachines.some((vm) => vm.name.toLowerCase() === trimmedName.toLowerCase())
   const nameValid = dnsLabelPattern.test(trimmedName) && !nameExists
   const resourcesValid = request.cpus >= 1 && request.cpus <= 64 && request.memory_mib >= 256 && request.memory_mib <= 1048576
-  const disksValid = request.disks.every((disk) => disk.size_gib >= 1 && disk.size_gib <= 2048)
+  const disksValid = request.disks.every((disk) => disk.size_gib >= 1 && disk.size_gib <= 2048 && diskSerialValid(disk.serial))
   const nicsValid = request.nics.every((nic) =>
     (nic.mode === 'NETWORK_MODE_NAT' || Boolean(nic.bridge_name)) && (!nic.mac_address || macAddressPattern.test(nic.mac_address)))
   const trimmedTemplateName = newCloudInitTemplateName.trim()
@@ -216,6 +218,11 @@ export default function CreateVirtualMachinePage() {
                     <Stack key={index} direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ alignItems: { sm: 'center' }, border: 1, borderColor: 'divider', borderRadius: 1.5, p: 1.25 }}>
                       <Typography variant="body2" sx={{ fontWeight: 650, minWidth: 90 }}>{index === 0 ? 'Boot disk' : `Disk ${index + 1}`}</Typography>
                       <TextField size="small" type="number" label="Size (GiB)" value={disk.size_gib} onChange={(event) => updateDisk(index, { size_gib: Number(event.target.value) })} error={disk.size_gib < 1 || disk.size_gib > 2048} slotProps={{ htmlInput: { min: 1, max: 2048 } }} sx={{ width: 150 }} />
+                      <TextField select size="small" label="Bus" value={disk.bus ?? 'DISK_BUS_VIRTIO'} onChange={(event) => updateDisk(index, { bus: event.target.value as DiskBus })} sx={{ width: 120 }}>
+                        <MenuItem value="DISK_BUS_VIRTIO">virtio</MenuItem>
+                        <MenuItem value="DISK_BUS_NVME">NVMe</MenuItem>
+                      </TextField>
+                      <TextField size="small" label="Serial" value={disk.serial ?? ''} onChange={(event) => updateDisk(index, { serial: event.target.value || undefined })} error={!diskSerialValid(disk.serial)} placeholder={disk.bus === 'DISK_BUS_NVME' ? 'Generated' : 'None'} sx={{ width: 190 }} />
                       <TextField select fullWidth size="small" label="Cloud image" value={disk.source_image ?? ''} onChange={(event) => updateDisk(index, { source_image: event.target.value || undefined })} helperText={disk.source_image ? 'The disk must be at least as large as the image’s virtual size.' : undefined}>
                         <MenuItem value="">None (empty disk)</MenuItem>
                         {diskImages.map((image) => <MenuItem key={image.name} value={image.name}>{image.name} · {formatBytes(image.size_bytes)}</MenuItem>)}

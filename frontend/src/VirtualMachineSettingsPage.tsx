@@ -30,6 +30,7 @@ import {
   addVMNIC,
   configureVMCloudInit,
   configureVMIPMI,
+  diskSerialValid,
   getNetworkingStatus,
   getVM,
   listCloudInitTemplates,
@@ -43,6 +44,7 @@ import {
   updateVMCDROM,
   updateVMNIC,
   type CloudInitTemplate,
+  type DiskBus,
   type DiskImage,
   type ISOImage,
   type NetworkingStatus,
@@ -99,6 +101,8 @@ export default function VirtualMachineSettingsPage() {
   const [tab, setTab] = useState<SettingsTab>('general')
   const [newDiskGiB, setNewDiskGiB] = useState(20)
   const [newDiskImage, setNewDiskImage] = useState('')
+  const [newDiskBus, setNewDiskBus] = useState<DiskBus>('DISK_BUS_VIRTIO')
+  const [newDiskSerial, setNewDiskSerial] = useState('')
   const [newCDROMISO, setNewCDROMISO] = useState('')
   const [newNIC, setNewNIC] = useState<VMNICSpec>({ mode: 'NETWORK_MODE_NAT' })
   const [nicEdits, setNICEdits] = useState<Record<string, VMNICSpec>>({})
@@ -272,7 +276,7 @@ export default function VirtualMachineSettingsPage() {
                       <Box>
                         <Typography variant="body2" sx={{ fontWeight: 650 }}>{index === 0 ? 'Boot disk' : `Disk ${index + 1}`}</Typography>
                         <Typography variant="caption" color="text.secondary">
-                          {disk.size_gib} GiB · qcow2{disk.source_image ? ` · linked to iso/${disk.source_image}` : ''}
+                          {disk.size_gib} GiB · {disk.bus === 'DISK_BUS_NVME' ? 'NVMe' : 'virtio'} · qcow2{disk.serial ? ` · serial ${disk.serial}` : ''}{disk.source_image ? ` · linked to iso/${disk.source_image}` : ''}
                         </Typography>
                       </Box>
                       <Button size="small" color="error" startIcon={<DeleteOutlineRounded />} disabled={active || busy} onClick={() => {
@@ -286,7 +290,12 @@ export default function VirtualMachineSettingsPage() {
                       <MenuItem value="">None (empty disk)</MenuItem>
                       {diskImages.map((image) => <MenuItem key={image.name} value={image.name}>{image.name}</MenuItem>)}
                     </TextField>
-                    <Button variant="outlined" startIcon={<AddRounded />} disabled={active || busy || newDiskGiB < 1 || newDiskGiB > 2048} onClick={() => void runDeviceOperation(() => addVMDisk(vm.id, { size_gib: newDiskGiB, source_image: newDiskImage || undefined }))}>Add disk</Button>
+                    <TextField select size="small" label="Bus" value={newDiskBus} onChange={(event) => setNewDiskBus(event.target.value as DiskBus)} sx={{ width: 120 }}>
+                      <MenuItem value="DISK_BUS_VIRTIO">virtio</MenuItem>
+                      <MenuItem value="DISK_BUS_NVME">NVMe</MenuItem>
+                    </TextField>
+                    <TextField size="small" label="Serial" value={newDiskSerial} onChange={(event) => setNewDiskSerial(event.target.value)} error={!diskSerialValid(newDiskSerial)} placeholder={newDiskBus === 'DISK_BUS_NVME' ? 'Generated' : 'None'} sx={{ width: 190 }} />
+                    <Button variant="outlined" startIcon={<AddRounded />} disabled={active || busy || newDiskGiB < 1 || newDiskGiB > 2048 || !diskSerialValid(newDiskSerial)} onClick={() => void runDeviceOperation(() => addVMDisk(vm.id, { size_gib: newDiskGiB, source_image: newDiskImage || undefined, bus: newDiskBus, serial: newDiskSerial.trim() || undefined }))}>Add disk</Button>
                   </Stack>
                 </Stack>
               </Box>

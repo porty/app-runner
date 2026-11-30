@@ -56,3 +56,21 @@ func DNSLabel(label string) error {
 	}
 	return nil
 }
+
+// MaxDiskSerialLength is the length of the NVMe Identify Controller serial
+// number field, the shortest serial any App Runner disk bus carries.
+const MaxDiskSerialLength = 20
+
+var diskSerialPattern = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+
+// DiskSerial checks a disk serial number. Serials are limited to characters
+// that survive both the QEMU command line and udev's /dev/disk/by-id names.
+func DiskSerial(serial string) error {
+	if len(serial) == 0 || len(serial) > MaxDiskSerialLength {
+		return fmt.Errorf("must contain between 1 and %d characters", MaxDiskSerialLength)
+	}
+	if !diskSerialPattern.MatchString(serial) {
+		return errors.New("must use only letters, numbers, dot, underscore, or hyphen")
+	}
+	return nil
+}

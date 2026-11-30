@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { addVMNIC, applyNetworkChange, cloneVM, configureBridge, configureVMCloudInit, configureVMIPMI, createCloudInitTemplate, createVM, deleteCloudInitTemplate, downloadStorageFile, getNetworkingStatus, listCloudInitTemplates, listDiskImages, listStorage, listVMs, rebootVM, updateCloudInitTemplate, uploadStorageFiles } from './api'
+import { addVMNIC, applyNetworkChange, cloneVM, configureBridge, configureVMCloudInit, configureVMIPMI, createCloudInitTemplate, createVM, deleteCloudInitTemplate, diskSerialValid, downloadStorageFile, getNetworkingStatus, listCloudInitTemplates, listDiskImages, listStorage, listVMs, rebootVM, updateCloudInitTemplate, uploadStorageFiles } from './api'
 
 describe('Twirp API client', () => {
   afterEach(() => {
@@ -329,5 +329,13 @@ describe('Twirp API client', () => {
       method: 'POST',
       body: JSON.stringify({ root: 'iso', directory: '', url: 'https://example.com/installer.iso' }),
     }))
+  })
+
+  it('accepts disk serials the backend accepts', () => {
+    expect(diskSerialValid(undefined)).toBe(true)
+    expect(diskSerialValid('LAB-OS_0001.a')).toBe(true)
+    expect(diskSerialValid('A'.repeat(21))).toBe(false)
+    expect(diskSerialValid('has,comma')).toBe(false)
+    expect(diskSerialValid('has space')).toBe(false)
   })
 })

@@ -199,7 +199,7 @@ func (q *Hypervisor) arguments(machine vm.VirtualMachine) []string {
 		driveID := "disk" + strconv.Itoa(diskIndex)
 		arguments = append(arguments,
 			"-drive", "file="+q.settings.VMDiskPath(machine.ID, disk.ID)+",if=none,id="+driveID+",format=qcow2,cache=none",
-			"-device", "virtio-blk-pci,drive="+driveID+",id="+diskDeviceID(diskIndex)+bootIndex(boot.disk+diskIndex),
+			"-device", diskDevice(disk, driveID, diskIndex)+bootIndex(boot.disk+diskIndex),
 		)
 	}
 	arguments = append(arguments, "-device", "virtio-scsi-pci,id=scsi0")
@@ -422,6 +422,22 @@ func cdromDriveID(index int) string {
 
 func cdromDeviceID(index int) string {
 	return "cdromdev" + strconv.Itoa(index)
+}
+
+// diskDevice is the -device value, without its bootindex, for a disk: a
+// virtio-blk controller or, for NVMe, a controller with a single namespace.
+// Both keep the same device ID so boot ordering treats them alike. Serials
+// are validated to contain no commas, so they need no escaping.
+func diskDevice(disk vm.Disk, driveID string, index int) string {
+	device := "virtio-blk-pci"
+	if disk.Bus == vm.DiskBusNVMe {
+		device = "nvme"
+	}
+	device += ",drive=" + driveID + ",id=" + diskDeviceID(index)
+	if disk.Serial != "" {
+		device += ",serial=" + disk.Serial
+	}
+	return device
 }
 
 func diskDeviceID(index int) string {

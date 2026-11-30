@@ -64,6 +64,13 @@ enum VMFirmware {
   VM_FIRMWARE_UEFI = 2;
 }
 
+// The controller a disk attaches to. Unspecified means virtio.
+enum DiskBus {
+  DISK_BUS_UNSPECIFIED = 0;
+  DISK_BUS_VIRTIO = 1;
+  DISK_BUS_NVME = 2;
+}
+
 // A virtual machine has zero or more disks, CD-ROM drives, and network
 // interfaces; none are implied.
 message VirtualMachine {
@@ -92,11 +99,15 @@ message VirtualMachine {
 }
 
 // Disks attach in list order; the first disk is the boot disk. source_image
-// names the cloud image in ISO storage that a linked disk overlays.
+// names the cloud image in ISO storage that a linked disk overlays. serial is
+// the serial number the guest reads from the device; NVMe disks always have
+// one.
 message VMDisk {
   string id = 1;
   uint32 size_gib = 2;
   string source_image = 3;
+  DiskBus bus = 4;
+  string serial = 5;
 }
 
 message VMCDROM {
@@ -114,9 +125,14 @@ message VMNIC {
   repeated string addresses = 5;
 }
 
+// serial is optional: up to 20 letters, digits, dots, underscores, or
+// hyphens, unique within the VM. An NVMe disk without one is given a serial
+// derived from its ID.
 message VMDiskSpec {
   uint32 size_gib = 1;
   string source_image = 2;
+  DiskBus bus = 3;
+  string serial = 4;
 }
 
 message VMCDROMSpec {

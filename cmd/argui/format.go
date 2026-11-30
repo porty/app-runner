@@ -181,6 +181,12 @@ func diskLabel(index int, disk *apprunnerv1.VMDisk) string {
 		label = "Boot disk"
 	}
 	label = fmt.Sprintf("%s %d GiB", label, disk.GetSizeGib())
+	if disk.GetBus() == apprunnerv1.DiskBus_DISK_BUS_NVME {
+		label += " NVMe"
+	}
+	if disk.GetSerial() != "" {
+		label += " · serial " + disk.GetSerial()
+	}
 	if disk.GetSourceImage() != "" {
 		label += " · " + disk.GetSourceImage()
 	}
