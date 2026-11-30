@@ -226,6 +226,13 @@ func (q *Hypervisor) arguments(machine vm.VirtualMachine) []string {
 		}
 		arguments = append(arguments, "-device", "virtio-net-pci,netdev="+netdevID+",mac="+nic.MACAddress+",id="+nicDeviceID(nicIndex)+bootIndex(boot.nic+nicIndex))
 	}
+	// Recent OVMF builds refuse to start their network stack, and so skip
+	// PXE entirely, without an entropy source; hosts that do not expose
+	// RDRAND to the guest need a virtio RNG for network boot to work.
+	arguments = append(arguments,
+		"-object", "rng-random,id=rng0,filename=/dev/urandom",
+		"-device", "virtio-rng-pci,rng=rng0",
+	)
 	return append(arguments,
 		"-qmp", "unix:"+q.qmpSocket(machine.ID)+",server=on,wait=off",
 		"-vnc", "unix:"+q.vncSocket(machine.ID),

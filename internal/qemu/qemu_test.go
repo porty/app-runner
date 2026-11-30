@@ -32,6 +32,9 @@ func TestQEMUArgumentsUseRequiredVirtualisationProfile(t *testing.T) {
 		NICs:   []vm.NIC{{ID: "n0", Mode: vm.NetworkModeNAT, MACAddress: "52:54:00:11:22:33"}},
 	}
 	arguments := qemu.arguments(machine)
+	if !slices.Contains(arguments, "virtio-rng-pci,rng=rng0") || !slices.Contains(arguments, "rng-random,id=rng0,filename=/dev/urandom") {
+		t.Fatalf("VM has no virtio RNG for firmware network boot: %#v", arguments)
+	}
 
 	for _, expected := range []string{
 		"q35,accel=kvm",
