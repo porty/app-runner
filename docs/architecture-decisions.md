@@ -99,3 +99,11 @@ The Go code is split into packages under `internal/` along those boundaries: `vm
 **Rationale:** IPMI support lets provisioning and management tools control a virtual machine through an interface they already understand, including while the guest is powered off.
 
 **Consequences:** The BMC is intentionally not a complete hardware-management implementation. It adds a network-facing privileged service and is suitable only for a trusted, isolated management network.
+
+## Redfish imitates one real BMC, quirks included
+
+**Decision:** Each virtual BMC also serves a Redfish subset over HTTPS. It copies the paths, actions, and behaviour of the Supermicro BMC that bare-metal provisioning targets, rather than a generic Redfish profile. That includes behaviour that makes clients fail, such as ignoring a CD-ROM boot override requested in Legacy mode. Redfish and IPMI share one boot override, and virtual media maps onto the VM's CD-ROM drives streaming from HTTP(S).
+
+**Rationale:** The lab exists so provisioning code can be tested before it touches scarce hardware. A friendlier emulation would let bugs through that only the hardware catches.
+
+**Consequences:** Behaviour is pinned to one firmware's observed responses. Anything not probed on the hardware is a guess and is documented as one in [Redfish lab](redfish-lab.md). Redfish shares the BMC's single administrator user and trust model, uses a self-signed certificate kept in `state/`, and is suitable only for the same isolated management network as IPMI.
