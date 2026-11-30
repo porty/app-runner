@@ -43,7 +43,7 @@ import {
   type VirtualMachine,
 } from './api'
 import { monoFont } from './theme'
-import { Mono, PageHeader } from './ui'
+import { Mono, PageHeader, RowButton } from './ui'
 
 type UploadMethod = 'device' | 'url'
 type StorageUse = { vm: VirtualMachine; label: string }
@@ -141,7 +141,6 @@ function StorageEntry({ entry, root, depth, uses }: { entry: StorageNode; root: 
       <TableRow
         hover
         onClick={directory ? () => setOpen((value) => !value) : undefined}
-        aria-expanded={directory ? open : undefined}
         sx={{ cursor: directory ? 'pointer' : 'default' }}
       >
         <TableCell sx={{ pl: `${20 + depth * 18}px`, maxWidth: 520, overflow: 'hidden', textOverflow: 'ellipsis' }} title={entry.path}>
@@ -150,7 +149,9 @@ function StorageEntry({ entry, root, depth, uses }: { entry: StorageNode; root: 
               {directory && (open ? <ExpandMoreRounded /> : <ChevronRightRounded />)}
             </Box>
             {directory
-              ? <><Box component="span" sx={{ fontWeight: 500 }}>{entry.name}/</Box><Box component="span" sx={{ color: 'text.secondary', fontSize: 12 }}>{children.length} {children.length === 1 ? 'item' : 'items'}</Box></>
+              ? <RowButton onClick={() => setOpen((value) => !value)} aria-expanded={open} aria-label={`${open ? 'Collapse' : 'Expand'} folder ${entry.name}`}>
+                  <Box component="span" sx={{ fontWeight: 500 }}>{entry.name}/</Box><Box component="span" sx={{ color: 'text.secondary', fontSize: 12 }}>{children.length} {children.length === 1 ? 'item' : 'items'}</Box>
+                </RowButton>
               : <Mono sx={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{entry.name}</Mono>}
           </Stack>
         </TableCell>

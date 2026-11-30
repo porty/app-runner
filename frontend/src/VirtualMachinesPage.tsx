@@ -37,7 +37,8 @@ import { Link } from 'react-router-dom'
 import { cloneVM, deleteVM, listVMs, startVM, stopVM, type VirtualMachine, type VMStatus } from './api'
 import { canAccessVMConsole } from './vmConsoleAccess'
 import { copyText } from './clipboard'
-import { FilterTabs, Inspector, KeyValues, KpiStrip, Mono, PageHeader, Section, StatusDot, type DotTone } from './ui'
+import { FilterTabs, Inspector, KeyValues, KpiStrip, Mono, PageHeader, RowButton, Section, StatusDot, type DotTone } from './ui'
+import { initialSelection, selectedVM } from './vmSelection'
 
 const dnsLabelPattern = /^(?=.{1,63}$)[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$/
 const statusDetails: Record<VMStatus, { label: string; tone: DotTone }> = {
@@ -154,7 +155,11 @@ export default function VirtualMachinesPage({ refreshInterval }: { refreshInterv
         (vm.nics ?? []).some((nic) => nic.mac_address.toLowerCase().includes(query) || (nic.addresses ?? []).some((address) => address.includes(query)))),
     )
   }, [virtualMachines, filter, search])
-  const selected = virtualMachines.find((vm) => vm.id === selectedID) ?? visible[0]
+  const selected = selectedVM(visible, selectedID)
+  useEffect(() => {
+    const initial = initialSelection(visible, selectedID)
+    if (initial !== selectedID) setSelectedID(initial)
+  }, [visible, selectedID])
 
   const running = virtualMachines.filter((vm) => vm.status === 'VM_STATUS_RUNNING')
   const totalCPUs = virtualMachines.reduce((sum, vm) => sum + vm.cpus, 0)
@@ -238,7 +243,9 @@ export default function VirtualMachinesPage({ refreshInterval }: { refreshInterv
                     sx={{ cursor: 'pointer' }}
                   >
                     <TableCell sx={{ pl: 2.5, maxWidth: 240, overflow: 'hidden', textOverflow: 'ellipsis' }} title={vm.description || undefined}>
-                      <Mono sx={{ fontWeight: 500 }}>{vm.name}</Mono>
+                      <RowButton onClick={() => setSelectedID(vm.id)} aria-pressed={selected?.id === vm.id} aria-label={`Select ${vm.name}`}>
+                        <Mono sx={{ fontWeight: 500 }}>{vm.name}</Mono>
+                      </RowButton>
                       {vm.description && <Typography component="span" sx={{ fontSize: 12, color: 'text.secondary', ml: 1 }}>{vm.description}</Typography>}
                     </TableCell>
                     <TableCell><StatusDot tone={vm.last_error ? 'error' : status.tone} label={status.label} /></TableCell>
@@ -281,6 +288,11 @@ export default function VirtualMachinesPage({ refreshInterval }: { refreshInterv
           </Table>
         </TableContainer>
 
+        {!selected && visible.length > 0 && (
+          <Inspector>
+            <Typography sx={{ fontSize: 13, color: 'text.secondary' }}>Select a guest to see its details and controls.</Typography>
+          </Inspector>
+        )}
         {selected && (
           <VMInspector
             vm={selected}

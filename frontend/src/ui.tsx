@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import type { MouseEvent, ReactNode } from 'react'
 import { Box, ButtonBase, Typography, type SxProps, type Theme } from '@mui/material'
 
 import { monoFont } from './theme'
@@ -193,6 +193,39 @@ export function Section({ title, action, children }: { title: string; action?: R
 }
 
 // The right-hand inspector column inside the panel.
+// RowButton is the keyboard-reachable control for a clickable table row:
+// an unstyled native button in the row's first cell, so Tab and Enter or
+// Space reach what a mouse click on the row does.
+export function RowButton({ children, onClick, sx, ...aria }: {
+  children: ReactNode
+  onClick: () => void
+  sx?: SxProps<Theme>
+  'aria-label'?: string
+  'aria-pressed'?: boolean
+  'aria-expanded'?: boolean
+}) {
+  return (
+    <Box
+      component="button"
+      type="button"
+      onClick={(event: MouseEvent) => {
+        event.stopPropagation()
+        onClick()
+      }}
+      {...aria}
+      sx={[
+        {
+          all: 'unset', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 0.75, maxWidth: '100%', minWidth: 0,
+          borderRadius: 0.5, '&:focus-visible': { outline: 2, outlineColor: 'primary.main', outlineOffset: 2 },
+        },
+        ...(Array.isArray(sx) ? sx : [sx]),
+      ]}
+    >
+      {children}
+    </Box>
+  )
+}
+
 export function Inspector({ children }: { children: ReactNode }) {
   return (
     <Box
