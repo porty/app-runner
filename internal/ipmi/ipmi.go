@@ -393,7 +393,16 @@ func (h *chassisHAL) GetBootFlags(context.Context) (*types.BootOptionParam_BootF
 	if err != nil {
 		return nil, err
 	}
-	return &types.BootOptionParam_BootFlags{BootFlagsValid: machine.IPMI.BootDevice != 0, Persist: machine.IPMI.BootPersistent, BootDeviceSelector: types.BootDeviceSelector(machine.IPMI.BootDevice)}, nil
+	// Report the firmware the VM actually boots with, so a client that asks
+	// for an EFI boot (bootdev ... options=efiboot) reads back EFI.
+	bootType := types.BIOSBootTypeLegacy
+	if machine.Firmware == vm.FirmwareUEFI {
+		bootType = types.BIOSBootTypeEFI
+	}
+	return &types.BootOptionParam_BootFlags{
+		BootFlagsValid: machine.IPMI.BootDevice != 0, Persist: machine.IPMI.BootPersistent,
+		BIOSBootType: bootType, BootDeviceSelector: types.BootDeviceSelector(machine.IPMI.BootDevice),
+	}, nil
 }
 func (h *chassisHAL) SetBootInfoAcknowledge(_ context.Context, ack *types.BootOptionParam_BootInfoAcknowledge) error {
 	h.mu.Lock()

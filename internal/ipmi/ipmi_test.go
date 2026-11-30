@@ -118,6 +118,31 @@ func TestBMCPrefersCipherSuite17AndAcceptsSuite3(t *testing.T) {
 	}
 }
 
+func TestBootFlagsReportTheVMFirmware(t *testing.T) {
+	for _, firmware := range []vm.Firmware{vm.FirmwareBIOS, vm.FirmwareUEFI} {
+		manager, _, _ := vmtest.NewManager(t)
+		options := vmtest.InstallerOptions("boot-" + string(firmware))
+		options.Firmware = firmware
+		machine, err := manager.Create(context.Background(), options)
+		if err != nil {
+			t.Fatal(err)
+		}
+		hardware := &chassisHAL{manager: manager, vmID: machine.ID}
+		requested := &types.BootOptionParam_BootFlags{BootFlagsValid: true, BIOSBootType: types.BIOSBootTypeEFI, BootDeviceSelector: types.BootDeviceSelectorForcePXE}
+		if err := hardware.SetBootFlags(context.Background(), requested); err != nil {
+			t.Fatal(err)
+		}
+		stored, err := hardware.GetBootFlags(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := types.BIOSBootType(firmware == vm.FirmwareUEFI)
+		if stored.BIOSBootType != want || stored.BootDeviceSelector != types.BootDeviceSelectorForcePXE {
+			t.Fatalf("%s VM reported boot flags %#v", firmware, stored)
+		}
+	}
+}
+
 func TestValidateBMCAddress(t *testing.T) {
 	gatewayOnly, err := dhcp.ParseGatewayRange("172.22.0.4/30")
 	if err != nil {
