@@ -19,6 +19,7 @@ import (
 	"github.com/vishvananda/netlink"
 	"golang.org/x/sys/unix"
 
+	"github.com/roflware/app-runner/internal/dhcp"
 	"github.com/roflware/app-runner/internal/hostnet"
 	"github.com/roflware/app-runner/internal/vm"
 )
@@ -53,15 +54,25 @@ func (r *endpoint) serves(config vm.IPMIConfig, address netip.Addr) bool {
 		r.username == config.Username && r.password == config.Password
 }
 
-type Manager struct {
-	mu              sync.Mutex
-	vms             *vm.Manager
-	prefixForBridge func(string) (netip.Prefix, bool)
-	runtimes        map[string]*endpoint
+// Subnets reports the subnets App Runner manages on its bridges, through
+// either managed DHCP or gateway-only mode.
+type Subnets interface {
+	// Range returns the bridge's managed subnet, if it has one.
+	Range(bridge string) (dhcp.Range, bool)
+	// EnsureGateway assigns the bridge's gateway address now rather than
+	// when its first VM starts.
+	EnsureGateway(bridge string) error
 }
 
-func NewManager(vms *vm.Manager, prefixForBridge func(string) (netip.Prefix, bool)) *Manager {
-	return &Manager{vms: vms, prefixForBridge: prefixForBridge, runtimes: make(map[string]*endpoint)}
+type Manager struct {
+	mu       sync.Mutex
+	vms      *vm.Manager
+	subnets  Subnets
+	runtimes map[string]*endpoint
+}
+
+func NewManager(vms *vm.Manager, subnets Subnets) *Manager {
+	return &Manager{vms: vms, subnets: subnets, runtimes: make(map[string]*endpoint)}
 }
 
 func (m *Manager) Configure(machine vm.VirtualMachine) error {
@@ -79,12 +90,26 @@ func (m *Manager) Configure(machine vm.VirtualMachine) error {
 	if err != nil {
 		return err
 	}
+	managed, isManaged := m.managedRange(machine.IPMI.BridgeName, address)
+	if err := validateBMCAddress(address, prefix, managed, isManaged); err != nil {
+		return err
+	}
 	for id, runtime := range m.runtimes {
 		if id != machine.ID && runtime.address == address {
 			return fmt.Errorf("IPMI address %s is already used by another virtual machine", address)
 		}
 	}
 	m.disableLocked(machine.ID)
+	// Assign the gateway before the BMC address so the gateway is the
+	// subnet's primary address. Linux deletes a primary address's
+	// secondaries along with it unless promote_secondaries is set, so a
+	// BMC address that went first would take the gateway with it when the
+	// BMC is disabled.
+	if isManaged {
+		if err := m.subnets.EnsureGateway(machine.IPMI.BridgeName); err != nil {
+			return fmt.Errorf("assign bridge gateway before the IPMI address: %w", err)
+		}
+	}
 	if err := ensureAddress(machine.IPMI.BridgeName, prefix); err != nil {
 		return err
 	}
@@ -213,12 +238,56 @@ func (m *Manager) bridgePrefix(bridge string, address netip.Addr) (netip.Prefix,
 			return netip.PrefixFrom(address, prefix.Bits()), nil
 		}
 	}
-	if m.prefixForBridge != nil {
-		if prefix, found := m.prefixForBridge(bridge); found && prefix.Contains(address) {
-			return netip.PrefixFrom(address, prefix.Bits()), nil
-		}
+	if managed, found := m.managedRange(bridge, address); found {
+		return netip.PrefixFrom(address, managed.Prefix.Bits()), nil
 	}
 	return netip.Prefix{}, fmt.Errorf("IPMI address %s is not within an IPv4 subnet configured for bridge %s", address, bridge)
+}
+
+// managedRange returns the bridge's App Runner-managed subnet when it
+// contains address.
+func (m *Manager) managedRange(bridge string, address netip.Addr) (dhcp.Range, bool) {
+	if m.subnets == nil {
+		return dhcp.Range{}, false
+	}
+	managed, found := m.subnets.Range(bridge)
+	if !found || !managed.Prefix.Contains(address) {
+		return dhcp.Range{}, false
+	}
+	return managed, true
+}
+
+// validateBMCAddress rejects addresses a BMC must not hold: the subnet's
+// network and broadcast addresses, and, on a managed subnet, the gateway
+// App Runner assigns to the bridge and the managed DHCP lease pool. prefix
+// is the address with the subnet's prefix length.
+func validateBMCAddress(address netip.Addr, prefix netip.Prefix, managed dhcp.Range, isManaged bool) error {
+	if prefix.Bits() <= 30 {
+		network := prefix.Masked().Addr()
+		if address == network {
+			return fmt.Errorf("IPMI address %s is the network address of %s", address, prefix.Masked())
+		}
+		if address == lastAddress(prefix.Masked()) {
+			return fmt.Errorf("IPMI address %s is the broadcast address of %s", address, prefix.Masked())
+		}
+	}
+	if !isManaged {
+		return nil
+	}
+	if address == managed.Server {
+		return fmt.Errorf("IPMI address %s is the gateway App Runner assigns to the bridge", address)
+	}
+	if managed.PoolStart.IsValid() && address.Compare(managed.PoolStart) >= 0 && address.Compare(managed.PoolEnd) <= 0 {
+		return fmt.Errorf("IPMI address %s is inside the DHCP lease pool %s-%s", address, managed.PoolStart, managed.PoolEnd)
+	}
+	return nil
+}
+
+func lastAddress(prefix netip.Prefix) netip.Addr {
+	bytes := prefix.Addr().As4()
+	value := uint32(bytes[0])<<24 | uint32(bytes[1])<<16 | uint32(bytes[2])<<8 | uint32(bytes[3])
+	value |= uint32(1)<<(32-prefix.Bits()) - 1
+	return netip.AddrFrom4([4]byte{byte(value >> 24), byte(value >> 16), byte(value >> 8), byte(value)})
 }
 
 func ensureAddress(bridge string, prefix netip.Prefix) error {

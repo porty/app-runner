@@ -76,7 +76,7 @@ func Run(args []string, frontend fs.FS) error {
 	if err != nil {
 		return err
 	}
-	bmcService := ipmi.NewManager(machines, dhcpService.Prefix)
+	bmcService := ipmi.NewManager(machines, dhcpService)
 	machines.SetIPMIController(bmcService)
 	vms, err := machines.List()
 	if err != nil {

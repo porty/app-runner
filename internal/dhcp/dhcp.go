@@ -342,17 +342,42 @@ func (m *Manager) Enabled(bridge string) bool {
 // DHCP or gateway-only mode, so host-side services such as virtual BMCs can
 // place addresses on it even before the gateway address is assigned.
 func (m *Manager) Prefix(bridge string) (netip.Prefix, bool) {
+	parsed, found := m.Range(bridge)
+	return parsed.Prefix, found
+}
+
+// Range returns the subnet App Runner manages on a bridge, through managed
+// DHCP or gateway-only mode. A gateway-only range has no lease pool.
+func (m *Manager) Range(bridge string) (Range, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	config, found := m.state.Bridges[bridge]
 	if !found || !config.Enabled {
-		return netip.Prefix{}, false
+		return Range{}, false
 	}
 	parsed, err := config.network()
 	if err != nil {
-		return netip.Prefix{}, false
+		return Range{}, false
 	}
-	return parsed.Prefix, true
+	return parsed, true
+}
+
+// EnsureGateway assigns a managed bridge's gateway address now instead of
+// waiting for its first VM, so that addresses added to the subnet later,
+// such as virtual BMCs, are secondary to it. Bridges App Runner does not
+// manage are left alone.
+func (m *Manager) EnsureGateway(bridge string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	config, found := m.state.Bridges[bridge]
+	if !found || !config.Enabled {
+		return nil
+	}
+	parsed, err := config.network()
+	if err != nil {
+		return err
+	}
+	return m.provider.EnsureBridgeDHCPAddress(bridge, parsed)
 }
 
 func (m *Manager) Status(bridge string) BridgeStatus {

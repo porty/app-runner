@@ -14,6 +14,7 @@ import (
 	"github.com/bougou/go-ipmi/pkg/transport/udp"
 	"github.com/bougou/go-ipmi/pkg/types"
 
+	"github.com/roflware/app-runner/internal/dhcp"
 	"github.com/roflware/app-runner/internal/vm"
 	"github.com/roflware/app-runner/internal/vm/vmtest"
 )
@@ -113,6 +114,46 @@ func TestBMCPrefersCipherSuite17AndAcceptsSuite3(t *testing.T) {
 	for _, suite := range []types.CipherSuiteID{types.CipherSuiteID0, types.CipherSuiteID2} {
 		if err := connect(suite); err == nil {
 			t.Errorf("lanplus session with unconfigured cipher suite %d was accepted", suite)
+		}
+	}
+}
+
+func TestValidateBMCAddress(t *testing.T) {
+	gatewayOnly, err := dhcp.ParseGatewayRange("172.22.0.4/30")
+	if err != nil {
+		t.Fatal(err)
+	}
+	managedDHCP, err := dhcp.ParseRange("192.168.100.0/24")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		address   string
+		bits      int
+		managed   dhcp.Range
+		isManaged bool
+		valid     bool
+	}{
+		// In a gateway-only /30 only one address is left for a BMC.
+		{address: "172.22.0.4", bits: 30, managed: gatewayOnly, isManaged: true},
+		{address: "172.22.0.5", bits: 30, managed: gatewayOnly, isManaged: true},
+		{address: "172.22.0.6", bits: 30, managed: gatewayOnly, isManaged: true, valid: true},
+		{address: "172.22.0.7", bits: 30, managed: gatewayOnly, isManaged: true},
+		// Managed DHCP: the static range below the pool is available.
+		{address: "192.168.100.1", bits: 24, managed: managedDHCP, isManaged: true},
+		{address: "192.168.100.10", bits: 24, managed: managedDHCP, isManaged: true, valid: true},
+		{address: "192.168.100.50", bits: 24, managed: managedDHCP, isManaged: true},
+		{address: "192.168.100.254", bits: 24, managed: managedDHCP, isManaged: true},
+		// A subnet App Runner does not manage only excludes network and broadcast.
+		{address: "10.0.0.1", bits: 24, valid: true},
+		{address: "10.0.0.0", bits: 24},
+		{address: "10.0.0.255", bits: 24},
+		{address: "10.0.0.1", bits: 31, valid: true},
+	} {
+		address := netip.MustParseAddr(test.address)
+		err := validateBMCAddress(address, netip.PrefixFrom(address, test.bits), test.managed, test.isManaged)
+		if (err == nil) != test.valid {
+			t.Errorf("%s/%d: valid=%v, error %v", test.address, test.bits, test.valid, err)
 		}
 	}
 }
