@@ -49,6 +49,8 @@ type fakeHypervisor struct {
 	gracefulStop bool
 	forcedStop   bool
 	reset        bool
+	bootOrders   []uint8
+	bootOrderErr error
 	onExit       func(int, error)
 	changedCDROM string
 	changedISO   string
@@ -97,6 +99,11 @@ func (h *fakeHypervisor) ForceStop(vm VirtualMachine) error {
 func (h *fakeHypervisor) Reset(VirtualMachine) error {
 	h.reset = true
 	return nil
+}
+
+func (h *fakeHypervisor) SetBootOrder(vm VirtualMachine) error {
+	h.bootOrders = append(h.bootOrders, vm.IPMI.BootDevice)
+	return h.bootOrderErr
 }
 
 func (h *fakeHypervisor) ChangeCDROMMedia(_ VirtualMachine, cdromID, isoPath string) error {
@@ -945,5 +952,64 @@ func TestValidateIPMIConfigRejectsInvalidEndpoint(t *testing.T) {
 	err := validateIPMIConfig(IPMIConfig{Enabled: true, BridgeName: "br0", Address: "not-an-ip", Username: "admin", Password: "secret"})
 	if err == nil {
 		t.Fatal("invalid IPMI address was accepted")
+	}
+}
+
+// A one-shot IPMI boot device applies to exactly one boot. QEMU keeps the
+// boot order of the last reset, so after the boot that uses the override the
+// running VM must be returned to its default order, or a guest-initiated
+// reboot would boot from the override again.
+func TestOneShotIPMIBootDeviceAppliesToOneBoot(t *testing.T) {
+	const pxe = 1
+	manager, hypervisor, _ := newTestVMManager(t)
+	machine, err := manager.Create(context.Background(), installerVMOptions("node"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Set while stopped: the launch uses it, then the order is restored.
+	if err := manager.SetIPMIBootFlags(machine.ID, pxe, false); err != nil {
+		t.Fatal(err)
+	}
+	if len(hypervisor.bootOrders) != 0 {
+		t.Fatalf("boot order changed on a stopped VM: %v", hypervisor.bootOrders)
+	}
+	started, err := manager.Start(machine.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if started.IPMI.BootDevice != 0 || !slices.Equal(hypervisor.bootOrders, []uint8{0}) {
+		t.Fatalf("one-shot boot device survived the launch: device %d, orders %v", started.IPMI.BootDevice, hypervisor.bootOrders)
+	}
+
+	// Set while running: it is applied for the next reset, which uses it.
+	hypervisor.bootOrders = nil
+	if err := manager.SetIPMIBootFlags(machine.ID, pxe, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.Reset(machine.ID); err != nil {
+		t.Fatal(err)
+	}
+	reset, _ := manager.Get(machine.ID)
+	if !hypervisor.reset || reset.IPMI.BootDevice != 0 || !slices.Equal(hypervisor.bootOrders, []uint8{pxe, 0}) {
+		t.Fatalf("one-shot boot device across a reset: device %d, orders %v", reset.IPMI.BootDevice, hypervisor.bootOrders)
+	}
+
+	// A persistent device stays selected and is never reverted.
+	hypervisor.bootOrders = nil
+	if err := manager.SetIPMIBootFlags(machine.ID, pxe, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.Reset(machine.ID); err != nil {
+		t.Fatal(err)
+	}
+	persistent, _ := manager.Get(machine.ID)
+	if persistent.IPMI.BootDevice != pxe || !slices.Equal(hypervisor.bootOrders, []uint8{pxe}) {
+		t.Fatalf("persistent boot device: device %d, orders %v", persistent.IPMI.BootDevice, hypervisor.bootOrders)
+	}
+
+	hypervisor.bootOrderErr = errors.New("QMP unavailable")
+	if err := manager.SetIPMIBootFlags(machine.ID, 2, false); err == nil {
+		t.Fatal("a boot device that could not reach the running VM was reported as applied")
 	}
 }

@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"syscall"
@@ -145,8 +146,11 @@ func (q *Hypervisor) ForceStop(machine vm.VirtualMachine) error {
 	return err
 }
 
+// Reset hard-resets the VM and returns once QEMU has performed the reset,
+// which system_reset only requests, so a boot order changed afterwards
+// cannot apply to the boot the reset starts.
 func (q *Hypervisor) Reset(machine vm.VirtualMachine) error {
-	return executeQMP(q.qmpSocket(machine.ID), "system_reset")
+	return executeQMPCommands(q.qmpSocket(machine.ID), []qmpCommand{{name: "system_reset"}}, "RESET")
 }
 
 func (q *Hypervisor) ChangeCDROMMedia(machine vm.VirtualMachine, cdromID, isoPath string) error {
@@ -191,7 +195,7 @@ func (q *Hypervisor) arguments(machine vm.VirtualMachine) []string {
 		driveID := "disk" + strconv.Itoa(diskIndex)
 		arguments = append(arguments,
 			"-drive", "file="+q.settings.VMDiskPath(machine.ID, disk.ID)+",if=none,id="+driveID+",format=qcow2,cache=none",
-			"-device", "virtio-blk-pci,drive="+driveID+bootIndex(boot.disk+diskIndex),
+			"-device", "virtio-blk-pci,drive="+driveID+",id="+diskDeviceID(diskIndex)+bootIndex(boot.disk+diskIndex),
 		)
 	}
 	arguments = append(arguments, "-device", "virtio-scsi-pci,id=scsi0")
@@ -220,7 +224,7 @@ func (q *Hypervisor) arguments(machine vm.VirtualMachine) []string {
 		} else {
 			arguments = append(arguments, "-netdev", "user,id="+netdevID)
 		}
-		arguments = append(arguments, "-device", "virtio-net-pci,netdev="+netdevID+",mac="+nic.MACAddress+bootIndex(boot.nic+nicIndex))
+		arguments = append(arguments, "-device", "virtio-net-pci,netdev="+netdevID+",mac="+nic.MACAddress+",id="+nicDeviceID(nicIndex)+bootIndex(boot.nic+nicIndex))
 	}
 	return append(arguments,
 		"-qmp", "unix:"+q.qmpSocket(machine.ID)+",server=on,wait=off",
@@ -265,6 +269,50 @@ func bootIndex(index int) string {
 	return ",bootindex=" + strconv.Itoa(index)
 }
 
+// bootIndexesByPath maps the QOM path of every bootable device to the bootindex
+// it gets for the VM's current IPMI boot device.
+func bootIndexesByPath(machine vm.VirtualMachine) map[string]int {
+	boot := bootIndexBases(machine)
+	indexes := make(map[string]int)
+	for index := range machine.Disks {
+		indexes[peripheralPath(diskDeviceID(index))] = boot.disk + index
+	}
+	for index := range machine.CDROMs {
+		indexes[peripheralPath(cdromDeviceID(index))] = boot.cdrom + index
+	}
+	for index := range machine.NICs {
+		indexes[peripheralPath(nicDeviceID(index))] = boot.nic + index
+	}
+	return indexes
+}
+
+func peripheralPath(deviceID string) string {
+	return "/machine/peripheral/" + deviceID
+}
+
+// SetBootOrder renumbers the bootindex of a running VM's devices for its
+// current IPMI boot device. QEMU rebuilds the firmware's bootorder file on
+// every system reset, so the new order applies from the next reset, whether
+// the guest or the BMC triggers it; the boot in progress is unaffected.
+// QEMU rejects a bootindex that another device holds, so every device is
+// cleared first and then given its new index.
+func (q *Hypervisor) SetBootOrder(machine vm.VirtualMachine) error {
+	indexes := bootIndexesByPath(machine)
+	paths := make([]string, 0, len(indexes))
+	for path := range indexes {
+		paths = append(paths, path)
+	}
+	sort.Strings(paths)
+	commands := make([]qmpCommand, 0, 2*len(paths))
+	for _, path := range paths {
+		commands = append(commands, qmpCommand{"qom-set", map[string]any{"path": path, "property": "bootindex", "value": -1}})
+	}
+	for _, path := range paths {
+		commands = append(commands, qmpCommand{"qom-set", map[string]any{"path": path, "property": "bootindex", "value": indexes[path]}})
+	}
+	return executeQMPCommands(q.qmpSocket(machine.ID), commands, "")
+}
+
 func (q *Hypervisor) qmpSocket(id string) string {
 	return q.settings.QMPSocketPath(id)
 }
@@ -282,7 +330,36 @@ func executeQMP(socketPath, command string) error {
 }
 
 func executeQMPCommand(socketPath, command string, arguments map[string]any) error {
-	connection, err := net.DialTimeout("unix", socketPath, 2*time.Second)
+	return executeQMPCommands(socketPath, []qmpCommand{{command, arguments}}, "")
+}
+
+// dialQMP connects to a QMP socket, retrying briefly while it is missing or
+// not yet accepting. QEMU creates its chardevs in command-line order and
+// blocks on the serial socket first, so the QMP socket can appear a moment
+// after Start has already connected the serial console.
+func dialQMP(socketPath string) (net.Conn, error) {
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		connection, err := net.DialTimeout("unix", socketPath, time.Until(deadline))
+		if err == nil || time.Now().Add(qmpDialRetry).After(deadline) ||
+			!(errors.Is(err, syscall.ENOENT) || errors.Is(err, syscall.ECONNREFUSED)) {
+			return connection, err
+		}
+		time.Sleep(qmpDialRetry)
+	}
+}
+
+const qmpDialRetry = 20 * time.Millisecond
+
+type qmpCommand struct {
+	name      string
+	arguments map[string]any
+}
+
+// executeQMPCommands runs commands in order over one QMP session, stopping at
+// the first error. When event is set it then waits for QEMU to emit it.
+func executeQMPCommands(socketPath string, commands []qmpCommand, event string) error {
+	connection, err := dialQMP(socketPath)
 	if err != nil {
 		return fmt.Errorf("connect to QMP: %w", err)
 	}
@@ -302,15 +379,25 @@ func executeQMPCommand(socketPath, command string, arguments map[string]any) err
 	if err := waitForQMPResponse(decoder, "return"); err != nil {
 		return fmt.Errorf("enable QMP capabilities: %w", err)
 	}
-	request := map[string]any{"execute": command}
-	if arguments != nil {
-		request["arguments"] = arguments
+	var sawEvent bool
+	for _, command := range commands {
+		request := map[string]any{"execute": command.name}
+		if command.arguments != nil {
+			request["arguments"] = command.arguments
+		}
+		if err := encoder.Encode(request); err != nil {
+			return err
+		}
+		seen, err := waitForQMPReturn(decoder, event)
+		if err != nil {
+			return fmt.Errorf("execute QMP command %s: %w", command.name, err)
+		}
+		sawEvent = sawEvent || seen
 	}
-	if err := encoder.Encode(request); err != nil {
-		return err
-	}
-	if err := waitForQMPResponse(decoder, "return"); err != nil {
-		return fmt.Errorf("execute QMP command %s: %w", command, err)
+	if event != "" && !sawEvent {
+		if err := waitForQMPEvent(decoder, event); err != nil {
+			return fmt.Errorf("wait for QMP event %s: %w", event, err)
+		}
 	}
 	return nil
 }
@@ -326,6 +413,14 @@ func cdromDeviceID(index int) string {
 	return "cdromdev" + strconv.Itoa(index)
 }
 
+func diskDeviceID(index int) string {
+	return "diskdev" + strconv.Itoa(index)
+}
+
+func nicDeviceID(index int) string {
+	return "nicdev" + strconv.Itoa(index)
+}
+
 func (q *Hypervisor) cdromDriveID(machine vm.VirtualMachine, id string) string {
 	for index, cdrom := range machine.CDROMs {
 		if cdrom.ID == id {
@@ -333,6 +428,58 @@ func (q *Hypervisor) cdromDriveID(machine vm.VirtualMachine, id string) string {
 		}
 	}
 	return ""
+}
+
+// waitForQMPReturn reads until a command's return value, reporting whether
+// the named event arrived first.
+func waitForQMPReturn(decoder *json.Decoder, event string) (bool, error) {
+	var seen bool
+	for {
+		response, err := readQMPMessage(decoder)
+		if err != nil {
+			return seen, err
+		}
+		if _, found := response["return"]; found {
+			return seen, nil
+		}
+		if event != "" && qmpEventName(response) == event {
+			seen = true
+		}
+	}
+}
+
+func waitForQMPEvent(decoder *json.Decoder, event string) error {
+	for {
+		response, err := readQMPMessage(decoder)
+		if err != nil {
+			return err
+		}
+		if qmpEventName(response) == event {
+			return nil
+		}
+	}
+}
+
+func readQMPMessage(decoder *json.Decoder) (map[string]json.RawMessage, error) {
+	var response map[string]json.RawMessage
+	if err := decoder.Decode(&response); err != nil {
+		if errors.Is(err, io.EOF) {
+			return nil, errors.New("QMP connection closed")
+		}
+		return nil, err
+	}
+	if qmpError, found := response["error"]; found {
+		return nil, fmt.Errorf("QMP error: %s", qmpError)
+	}
+	return response, nil
+}
+
+func qmpEventName(response map[string]json.RawMessage) string {
+	var name string
+	if raw, found := response["event"]; found {
+		_ = json.Unmarshal(raw, &name)
+	}
+	return name
 }
 
 func waitForQMPResponse(decoder *json.Decoder, expectedKey string) error {

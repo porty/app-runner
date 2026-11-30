@@ -38,11 +38,11 @@ func TestQEMUArgumentsUseRequiredVirtualisationProfile(t *testing.T) {
 		"host",
 		"virtio-vga",
 		"file=" + settings.VMDiskPath("machine-id", "d0") + ",if=none,id=disk0,format=qcow2,cache=none",
-		"virtio-blk-pci,drive=disk0,bootindex=0",
+		"virtio-blk-pci,drive=disk0,id=diskdev0,bootindex=0",
 		"virtio-scsi-pci,id=scsi0",
 		"scsi-cd,drive=install,bus=scsi0.0,id=cdromdev0,bootindex=1",
 		"user,id=net0",
-		"virtio-net-pci,netdev=net0,mac=52:54:00:11:22:33,bootindex=2",
+		"virtio-net-pci,netdev=net0,mac=52:54:00:11:22:33,id=nicdev0,bootindex=2",
 		"unix:" + settings.VNCSocketPath("machine-id"),
 		"socket,id=serial0,path=" + settings.SerialSocketPath("machine-id") + ",server=on,wait=on",
 		"chardev:serial0",
@@ -54,14 +54,24 @@ func TestQEMUArgumentsUseRequiredVirtualisationProfile(t *testing.T) {
 }
 
 func TestExecuteQMPNegotiatesAndSendsCommand(t *testing.T) {
-	socketPath := filepath.Join(t.TempDir(), "qmp.sock")
-	listener, err := net.Listen("unix", socketPath)
-	if err != nil {
-		t.Fatal(err)
+	// QEMU can create its QMP socket a moment after the serial console
+	// connects, so a socket that appears shortly after the call must work.
+	for name, delay := range map[string]time.Duration{"socket ready": 0, "socket appears late": 150 * time.Millisecond} {
+		t.Run(name, func(t *testing.T) { testExecuteQMP(t, delay) })
 	}
-	defer listener.Close()
+}
+
+func testExecuteQMP(t *testing.T, delay time.Duration) {
+	socketPath := filepath.Join(t.TempDir(), "qmp.sock")
 	serverResult := make(chan error, 1)
 	go func() {
+		time.Sleep(delay)
+		listener, err := net.Listen("unix", socketPath)
+		if err != nil {
+			serverResult <- err
+			return
+		}
+		defer listener.Close()
 		connection, acceptErr := listener.Accept()
 		if acceptErr != nil {
 			serverResult <- acceptErr
@@ -109,8 +119,8 @@ func TestQEMUArgumentsSupportMultipleNetworkInterfaces(t *testing.T) {
 	}})
 
 	for _, expected := range []string{
-		"bridge,id=net0,br=lab0", "virtio-net-pci,netdev=net0,mac=52:54:00:00:00:01,bootindex=0",
-		"user,id=net1", "virtio-net-pci,netdev=net1,mac=52:54:00:00:00:02,bootindex=1",
+		"bridge,id=net0,br=lab0", "virtio-net-pci,netdev=net0,mac=52:54:00:00:00:01,id=nicdev0,bootindex=0",
+		"user,id=net1", "virtio-net-pci,netdev=net1,mac=52:54:00:00:00:02,id=nicdev1,bootindex=1",
 	} {
 		if !slices.Contains(arguments, expected) {
 			t.Fatalf("network argument %q is missing: %#v", expected, arguments)
@@ -231,9 +241,9 @@ func TestQEMUArgumentsOrderBootIndexesByIPMIBootDevice(t *testing.T) {
 		},
 		CloudInit: vm.CloudInit{Enabled: true},
 	}
-	disk0, disk1 := "virtio-blk-pci,drive=disk0", "virtio-blk-pci,drive=disk1"
+	disk0, disk1 := "virtio-blk-pci,drive=disk0,id=diskdev0", "virtio-blk-pci,drive=disk1,id=diskdev1"
 	cdrom0, cdrom1 := "scsi-cd,drive=install,bus=scsi0.0,id=cdromdev0", "scsi-cd,id=cdromdev1,bus=scsi0.0"
-	nic0, nic1 := "virtio-net-pci,netdev=net0,mac=52:54:00:00:00:01", "virtio-net-pci,netdev=net1,mac=52:54:00:00:00:02"
+	nic0, nic1 := "virtio-net-pci,netdev=net0,mac=52:54:00:00:00:01,id=nicdev0", "virtio-net-pci,netdev=net1,mac=52:54:00:00:00:02,id=nicdev1"
 	for _, test := range []struct {
 		name       string
 		bootDevice uint8
@@ -282,7 +292,7 @@ func TestQEMUArgumentsBootDisklessVMFromNetwork(t *testing.T) {
 			NICs: []vm.NIC{{ID: "n0", Mode: vm.NetworkModeBridge, BridgeName: "prov0", MACAddress: "52:54:00:00:00:01"}},
 		})
 		indexes := bootIndexes(t, arguments)
-		if len(indexes) != 1 || indexes["virtio-net-pci,netdev=net0,mac=52:54:00:00:00:01"] != 0 {
+		if len(indexes) != 1 || indexes["virtio-net-pci,netdev=net0,mac=52:54:00:00:00:01,id=nicdev0"] != 0 {
 			t.Fatalf("boot device %d: diskless VM should boot its NIC first: %v", bootDevice, indexes)
 		}
 	}
@@ -322,4 +332,90 @@ func TestIsRunningRequiresTheVMsOwnQEMUProcess(t *testing.T) {
 	if qemu.IsRunning(vm.VirtualMachine{ID: "machine-id", PID: 0}) {
 		t.Fatal("PID 0 was treated as running")
 	}
+}
+
+// TestSetBootOrderAppliesAtNextReset drives a real QEMU (TCG, SeaBIOS) when
+// one is installed: renumbering bootindex over QMP must change the firmware
+// bootorder file from the next reset on, and Reset must return only after
+// QEMU has performed the reset.
+func TestSetBootOrderAppliesAtNextReset(t *testing.T) {
+	binary, err := exec.LookPath("qemu-system-x86_64")
+	if err != nil {
+		t.Skip("qemu-system-x86_64 is not installed")
+	}
+	directory, err := os.MkdirTemp("", "qemu-boot")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(directory) })
+	settings := config.Default(directory)
+	settings.RunDir = directory
+	hypervisor := newTestHypervisor(settings)
+	machine := vm.VirtualMachine{
+		ID:     "boot",
+		Disks:  []vm.Disk{{ID: "d0"}},
+		CDROMs: []vm.CDROM{{ID: "c0"}},
+		NICs:   []vm.NIC{{ID: "n0", Mode: vm.NetworkModeNAT, MACAddress: "52:54:00:00:00:01"}},
+	}
+	debugLog := filepath.Join(directory, "firmware.log")
+	command := exec.Command(binary,
+		"-machine", "q35,accel=tcg", "-m", "128", "-nodefaults", "-display", "none", "-monitor", "none",
+		"-chardev", "file,id=dbg,path="+debugLog, "-device", "isa-debugcon,iobase=0x402,chardev=dbg",
+		"-drive", "if=none,id=disk0,driver=null-co", "-device", "virtio-blk-pci,drive=disk0,id="+diskDeviceID(0)+",bootindex=0",
+		"-device", "virtio-scsi-pci,id=scsi0", "-device", "scsi-cd,bus=scsi0.0,id="+cdromDeviceID(0)+",bootindex=1",
+		"-netdev", "user,id=net0", "-device", "virtio-net-pci,netdev=net0,id="+nicDeviceID(0)+",bootindex=2",
+		"-qmp", "unix:"+settings.QMPSocketPath(machine.ID)+",server=on,wait=off",
+	)
+	if err := command.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = command.Process.Kill(); _ = command.Wait() })
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if _, err := os.Stat(settings.QMPSocketPath(machine.ID)); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("QEMU did not create its QMP socket")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	// Let the first boot print its (disk-first) order before the log is
+	// cleared, so only the post-reset order can satisfy the check below.
+	if first := firstBootEntry(t, debugLog); !strings.Contains(first, "scsi@1") {
+		t.Fatalf("first boot entry at launch = %q, want the virtio disk", first)
+	}
+	machine.IPMI.BootDevice = ipmiBootForcePXE
+	if err := hypervisor.SetBootOrder(machine); err != nil {
+		t.Fatal(err)
+	}
+	// Applying the same order again must not trip QEMU's duplicate check.
+	if err := hypervisor.SetBootOrder(machine); err != nil {
+		t.Fatalf("reapplying the boot order: %v", err)
+	}
+	if err := os.Truncate(debugLog, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := hypervisor.Reset(machine); err != nil {
+		t.Fatal(err)
+	}
+	if first := firstBootEntry(t, debugLog); !strings.Contains(first, "ethernet") {
+		t.Fatalf("first boot entry after reset = %q, want the NIC", first)
+	}
+}
+
+// firstBootEntry waits for SeaBIOS to log its bootorder and returns the
+// highest-priority entry.
+func firstBootEntry(t *testing.T, debugLog string) string {
+	t.Helper()
+	for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		contents, _ := os.ReadFile(debugLog)
+		_, order, found := strings.Cut(string(contents), "boot order:\n")
+		if first, _, complete := strings.Cut(order, "\n"); found && complete {
+			return first
+		}
+	}
+	t.Fatal("firmware did not log its boot order")
+	return ""
 }
