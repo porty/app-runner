@@ -927,7 +927,7 @@ func (m *Manager) cancelStopTimerLocked(id string) {
 // following Start cannot race the dying process. The lock is held on entry
 // and on return.
 func (m *Manager) forceStopLocked(index int) (VirtualMachine, error) {
-	id := m.vms[index].ID
+	id, pid := m.vms[index].ID, m.vms[index].PID
 	m.cancelStopTimerLocked(id)
 	if err := m.hypervisor.ForceStop(m.vms[index]); err != nil {
 		return VirtualMachine{}, err
@@ -949,7 +949,9 @@ func (m *Manager) forceStopLocked(index int) (VirtualMachine, error) {
 	if index == -1 {
 		return VirtualMachine{}, ErrNotFound
 	}
-	if m.vms[index].Status != StatusStopped {
+	// While unlocked the exit may already have been processed and the VM
+	// started again; only finish stopping the process that was killed.
+	if m.vms[index].Status != StatusStopped && m.vms[index].PID == pid {
 		stoppedVM := m.vms[index]
 		m.vms[index].Status = StatusStopped
 		m.vms[index].PID = 0
