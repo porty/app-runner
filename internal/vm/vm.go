@@ -1002,7 +1002,14 @@ func (m *Manager) Stop(id string, force bool, timeout time.Duration) (VirtualMac
 		return m.forceStopLocked(index)
 	}
 	if err := m.hypervisor.GracefulStop(m.vms[index]); err != nil {
-		return VirtualMachine{}, err
+		// A QEMU whose QMP monitor no longer answers cannot be asked to
+		// shut down. When the caller wanted it off within a deadline
+		// anyway, force it now rather than never.
+		if timeout > 0 {
+			slog.Warn("graceful shutdown request failed; forcing the virtual machine off", "vm", m.vms[index].Name, "error", err)
+			return m.forceStopLocked(index)
+		}
+		return VirtualMachine{}, fmt.Errorf("ask the guest to shut down: %w; force it off instead", err)
 	}
 	m.vms[index].Status = StatusStopping
 	if err := m.store.Save(m.vms); err != nil {

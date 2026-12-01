@@ -50,6 +50,7 @@ type fakeHypervisor struct {
 	running      map[int]bool
 	nextPID      int
 	gracefulStop bool
+	gracefulErr  error
 	forcedStop   bool
 	reset        bool
 	bootOrders   []uint8
@@ -86,7 +87,7 @@ func (h *fakeHypervisor) IsRunning(vm VirtualMachine) bool {
 
 func (h *fakeHypervisor) GracefulStop(vm VirtualMachine) error {
 	h.gracefulStop = true
-	return nil
+	return h.gracefulErr
 }
 
 func (h *fakeHypervisor) ForceStop(vm VirtualMachine) error {
@@ -1192,5 +1193,50 @@ func TestProbeMediaURLRequiresRangeRequests(t *testing.T) {
 	t.Cleanup(missing.Close)
 	if err := probeMediaURL(context.Background(), missing.URL+"/install.iso"); err == nil || !strings.Contains(err.Error(), "404") {
 		t.Fatalf("a missing image must report the status: %v", err)
+	}
+}
+
+func TestGracefulStopWithDeadlineForcesAHungQEMU(t *testing.T) {
+	manager, hypervisor, _ := newTestVMManager(t)
+	vm, err := manager.Create(context.Background(), installerVMOptions("hung"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manager.Start(vm.ID); err != nil {
+		t.Fatal(err)
+	}
+	// A wedged QEMU no longer answers QMP.
+	hypervisor.gracefulErr = errors.New("connect to QMP: i/o timeout")
+	if _, err := manager.Stop(vm.ID, false, 0); err == nil || hypervisor.forcedStop {
+		t.Fatalf("a graceful stop without a deadline must report the failure and not force: %v", err)
+	}
+	stopped, err := manager.Stop(vm.ID, false, time.Minute)
+	if err != nil || !hypervisor.forcedStop || stopped.Status != StatusStopped {
+		t.Fatalf("a graceful stop with a deadline must force a hung QEMU off: %#v, %v", stopped, err)
+	}
+}
+
+func TestGracefulStopEscalatesToForceAfterTheDeadline(t *testing.T) {
+	manager, hypervisor, _ := newTestVMManager(t)
+	vm, err := manager.Create(context.Background(), installerVMOptions("ignores"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manager.Start(vm.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manager.Stop(vm.ID, false, 20*time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		machine, _ := manager.Get(vm.ID)
+		if machine.Status == StatusStopped && hypervisor.forcedStop {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("an ignored shutdown was not forced: %#v", machine)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
