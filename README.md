@@ -33,4 +33,6 @@ Every VM also has an emulated COM1 serial console. Linux cloud images commonly u
 
 QCow2 cloud images can currently be stored in `iso/` with an `.img` or `.qcow2` extension. Disks created from them are linked qcow2 overlays, so the backing image must remain in place; such VMs default to UEFI firmware with a per-VM OVMF variable store. Common OVMF locations are detected automatically; `uefi_code_path` and `uefi_vars_path` override them when needed.
 
+Disks are virtio by default. `--disk 960,nvme,serial=OS-0001` attaches an NVMe disk whose serial the guest sees in `/dev/disk/by-id`. CD-ROM media can also be an `http(s)://` URL, which QEMU streams on demand from any server that supports range requests. A virtual BMC serves a Redfish subset over HTTPS on its address next to IPMI, modelled on a Supermicro BMC, so bare-metal provisioning code can run against a VM. [Redfish lab](docs/redfish-lab.md) covers what it emulates, its deliberate quirks, and a worked example.
+
 See [Architectural decisions](docs/architecture-decisions.md) for the constraints and tradeoffs that shape the project.

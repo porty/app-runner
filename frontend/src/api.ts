@@ -11,6 +11,16 @@ export type NetworkMode = 'NETWORK_MODE_NAT' | 'NETWORK_MODE_BRIDGE'
 
 export type VMFirmware = 'VM_FIRMWARE_UNSPECIFIED' | 'VM_FIRMWARE_BIOS' | 'VM_FIRMWARE_UEFI'
 
+// An unspecified bus is virtio.
+export type DiskBus = 'DISK_BUS_UNSPECIFIED' | 'DISK_BUS_VIRTIO' | 'DISK_BUS_NVME'
+
+// Disk serials are up to 20 letters, digits, dots, underscores, or hyphens.
+export const diskSerialPattern = /^[A-Za-z0-9._-]{1,20}$/
+
+export function diskSerialValid(serial: string | undefined): boolean {
+  return !serial || diskSerialPattern.test(serial.trim())
+}
+
 // A virtual machine has zero or more disks, CD-ROM drives, and network
 // interfaces; the API never implies any.
 export interface VirtualMachine {
@@ -36,11 +46,16 @@ export interface VMDisk {
   id: string
   size_gib: number
   source_image?: string
+  bus?: DiskBus
+  serial?: string
 }
 
+// A CD-ROM holds at most one of an ISO in ISO storage and an image streamed
+// on demand from an http or https URL.
 export interface VMCDROM {
   id: string
   iso_name?: string
+  url?: string
 }
 
 export interface VMNIC {
@@ -51,13 +66,29 @@ export interface VMNIC {
   addresses?: string[]
 }
 
+// An NVMe disk without a serial is given one derived from its ID.
 export interface VMDiskSpec {
   size_gib: number
   source_image?: string
+  bus?: DiskBus
+  serial?: string
 }
 
 export interface VMCDROMSpec {
   iso_name?: string
+  url?: string
+}
+
+// Streamed CD-ROM media must come from an http or https URL; the backend
+// also refuses embedded credentials.
+export function mediaURLValid(value: string | undefined): boolean {
+  if (!value) return true
+  try {
+    const parsed = new URL(value.trim())
+    return (parsed.protocol === 'http:' || parsed.protocol === 'https:') && parsed.hostname !== '' && parsed.username === '' && parsed.password === ''
+  } catch {
+    return false
+  }
 }
 
 export interface VMNICSpec {
@@ -430,13 +461,14 @@ export async function removeVMDisk(id: string, diskID: string): Promise<VirtualM
   return response.virtual_machine
 }
 
-export async function addVMCDROM(id: string, isoName = ''): Promise<VirtualMachine> {
-  const response = await callTwirp<{ virtual_machine: VirtualMachine }>('AddVMCDROM', { id, iso_name: isoName })
+export async function addVMCDROM(id: string, media: VMCDROMSpec = {}): Promise<VirtualMachine> {
+  const response = await callTwirp<{ virtual_machine: VirtualMachine }>('AddVMCDROM', { id, iso_name: media.iso_name ?? '', url: media.url ?? '' })
   return response.virtual_machine
 }
 
-export async function updateVMCDROM(id: string, cdromID: string, isoName: string): Promise<VirtualMachine> {
-  const response = await callTwirp<{ virtual_machine: VirtualMachine }>('UpdateVMCDROM', { id, cdrom_id: cdromID, iso_name: isoName })
+// Empty media ejects the drive. A URL is opened at once on a running VM.
+export async function updateVMCDROM(id: string, cdromID: string, media: VMCDROMSpec): Promise<VirtualMachine> {
+  const response = await callTwirp<{ virtual_machine: VirtualMachine }>('UpdateVMCDROM', { id, cdrom_id: cdromID, iso_name: media.iso_name ?? '', url: media.url ?? '' })
   return response.virtual_machine
 }
 

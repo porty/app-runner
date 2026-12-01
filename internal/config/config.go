@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -33,6 +34,83 @@ type Config struct {
 	XorrisoBinary string `json:"xorriso_binary"`
 	UEFICodePath  string `json:"uefi_code_path"`
 	UEFIVarsPath  string `json:"uefi_vars_path"`
+	// Redfish configures the Redfish service each virtual BMC serves next
+	// to IPMI.
+	Redfish Redfish `json:"redfish"`
+	// URLMedia tunes how QEMU streams CD-ROM media from URLs.
+	URLMedia URLMedia `json:"url_media"`
+}
+
+// URLMedia tunes QEMU's curl block driver for CD-ROM media streamed from a
+// URL. ReadaheadKiB is how much extra data each request fetches; with the
+// CD-ROM controller limited to one command at a time (see the qemu
+// package), 4 MiB keeps sequential reads fast. QEMU's default is 256 KiB.
+// TimeoutSeconds bounds each HTTP request, so a server that stops
+// answering produces I/O errors instead of a hung guest.
+type URLMedia struct {
+	ReadaheadKiB   int `json:"readahead_kib"`
+	TimeoutSeconds int `json:"timeout_seconds"`
+}
+
+// ReadaheadBytes is the readahead in bytes, as QEMU takes it.
+func (u URLMedia) ReadaheadBytes() int {
+	return u.ReadaheadKiB * 1024
+}
+
+func (u URLMedia) validate() error {
+	// QEMU requires a multiple of 512 bytes, which whole KiB always are,
+	// and rejects requests too large for its 32-bit range arithmetic.
+	if u.ReadaheadKiB < 0 || u.ReadaheadKiB > 256*1024 {
+		return fmt.Errorf("url_media.readahead_kib must be between 0 and 262144")
+	}
+	// QEMU's curl driver accepts at most 10000 seconds.
+	if u.TimeoutSeconds < 1 || u.TimeoutSeconds > 10000 {
+		return fmt.Errorf("url_media.timeout_seconds must be between 1 and 10000")
+	}
+	return nil
+}
+
+// Redfish configures the virtual BMCs' Redfish service. Port is the HTTPS
+// port on each BMC address. HostInterface and KCSPrivilege are reported
+// read-only, as a real BMC reports the in-band paths by which the host OS
+// can reach it, so a lab can present a "secured" BMC (the default: host
+// interface off, KCS at Operator) or a "wide open" one.
+type Redfish struct {
+	Port          int                  `json:"port"`
+	HostInterface RedfishHostInterface `json:"host_interface"`
+	KCSPrivilege  string               `json:"kcs_privilege"`
+}
+
+type RedfishHostInterface struct {
+	InterfaceEnabled        bool                           `json:"interface_enabled"`
+	CredentialBootstrapping RedfishCredentialBootstrapping `json:"credential_bootstrapping"`
+}
+
+type RedfishCredentialBootstrapping struct {
+	Enabled          bool   `json:"enabled"`
+	EnableAfterReset bool   `json:"enable_after_reset"`
+	RoleID           string `json:"role_id"`
+}
+
+// KCSPrivileges are the privilege levels a Supermicro BMC's KCS control
+// offers the host OS.
+var KCSPrivileges = []string{"Administrator", "Operator", "User", "Callback", "Disabled"}
+
+// RedfishRoles are the standard Redfish roles credential bootstrapping can
+// grant.
+var RedfishRoles = []string{"Administrator", "Operator", "ReadOnly"}
+
+func (r Redfish) validate() error {
+	if r.Port < 1 || r.Port > 65535 {
+		return fmt.Errorf("redfish.port must be between 1 and 65535")
+	}
+	if !slices.Contains(KCSPrivileges, r.KCSPrivilege) {
+		return fmt.Errorf("redfish.kcs_privilege must be one of %s", strings.Join(KCSPrivileges, ", "))
+	}
+	if !slices.Contains(RedfishRoles, r.HostInterface.CredentialBootstrapping.RoleID) {
+		return fmt.Errorf("redfish.host_interface.credential_bootstrapping.role_id must be one of %s", strings.Join(RedfishRoles, ", "))
+	}
+	return nil
 }
 
 func Default(workingDirectory string) Config {
@@ -48,6 +126,14 @@ func Default(workingDirectory string) Config {
 		XorrisoBinary: "xorriso",
 		UEFICodePath:  uefiCodePath,
 		UEFIVarsPath:  uefiVarsPath,
+		URLMedia:      URLMedia{ReadaheadKiB: 4096, TimeoutSeconds: 30},
+		Redfish: Redfish{
+			Port:         443,
+			KCSPrivilege: "Operator",
+			HostInterface: RedfishHostInterface{
+				CredentialBootstrapping: RedfishCredentialBootstrapping{RoleID: "Administrator"},
+			},
+		},
 	}
 }
 
@@ -96,11 +182,18 @@ func Load(args []string, workingDirectory string) (Config, error) {
 	flags.StringVar(&settings.XorrisoBinary, "xorriso", settings.XorrisoBinary, "xorriso binary used to build cloud-init ISO images")
 	flags.StringVar(&settings.UEFICodePath, "uefi-code", settings.UEFICodePath, "read-only OVMF UEFI code image")
 	flags.StringVar(&settings.UEFIVarsPath, "uefi-vars", settings.UEFIVarsPath, "OVMF UEFI variable store template")
+	flags.IntVar(&settings.Redfish.Port, "redfish-port", settings.Redfish.Port, "HTTPS port of each virtual BMC's Redfish service")
 	if err := flags.Parse(args); err != nil {
 		return Config{}, err
 	}
 	if flags.NArg() != 0 {
 		return Config{}, fmt.Errorf("unexpected arguments: %s", strings.Join(flags.Args(), " "))
+	}
+	if err := settings.Redfish.validate(); err != nil {
+		return Config{}, err
+	}
+	if err := settings.URLMedia.validate(); err != nil {
+		return Config{}, err
 	}
 
 	settings.ISODir = absoluteFrom(workingDirectory, settings.ISODir)
@@ -186,6 +279,12 @@ func (c Config) CloudInitISOPath(id string) string {
 // application state, so it survives restarts and is removed with the VM.
 func (c Config) SerialLogPath(id string) string {
 	return filepath.Join(c.VMStateDir(id), "serial.log")
+}
+
+// RedfishTLSPath holds the self-signed certificate and key every virtual
+// BMC's Redfish service presents, generated on first use.
+func (c Config) RedfishTLSPath() string {
+	return filepath.Join(c.StateDir, "redfish-tls.pem")
 }
 
 func (c Config) QMPSocketPath(id string) string {

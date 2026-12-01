@@ -64,6 +64,13 @@ enum VMFirmware {
   VM_FIRMWARE_UEFI = 2;
 }
 
+// The controller a disk attaches to. Unspecified means virtio.
+enum DiskBus {
+  DISK_BUS_UNSPECIFIED = 0;
+  DISK_BUS_VIRTIO = 1;
+  DISK_BUS_NVME = 2;
+}
+
 // A virtual machine has zero or more disks, CD-ROM drives, and network
 // interfaces; none are implied.
 message VirtualMachine {
@@ -92,16 +99,23 @@ message VirtualMachine {
 }
 
 // Disks attach in list order; the first disk is the boot disk. source_image
-// names the cloud image in ISO storage that a linked disk overlays.
+// names the cloud image in ISO storage that a linked disk overlays. serial is
+// the serial number the guest reads from the device; NVMe disks always have
+// one.
 message VMDisk {
   string id = 1;
   uint32 size_gib = 2;
   string source_image = 3;
+  DiskBus bus = 4;
+  string serial = 5;
 }
 
+// A CD-ROM drive holds at most one of an ISO in ISO storage (iso_name) and
+// an image streamed on demand from an http or https URL (url).
 message VMCDROM {
   string id = 1;
   string iso_name = 2;
+  string url = 3;
 }
 
 // addresses lists the IPv4 addresses currently leased to the interface by
@@ -114,13 +128,20 @@ message VMNIC {
   repeated string addresses = 5;
 }
 
+// serial is optional: up to 20 letters, digits, dots, underscores, or
+// hyphens, unique within the VM. An NVMe disk without one is given a serial
+// derived from its ID.
 message VMDiskSpec {
   uint32 size_gib = 1;
   string source_image = 2;
+  DiskBus bus = 3;
+  string serial = 4;
 }
 
+// Set at most one of iso_name and url; neither leaves the drive empty.
 message VMCDROMSpec {
   string iso_name = 1;
+  string url = 2;
 }
 
 // mac_address is generated when empty.
@@ -344,19 +365,25 @@ message RemoveVMDiskResponse {
   VirtualMachine virtual_machine = 1;
 }
 
+// Set at most one of iso_name and url; neither adds an empty drive.
 message AddVMCDROMRequest {
   string id = 1;
   string iso_name = 2;
+  string url = 3;
 }
 
 message AddVMCDROMResponse {
   VirtualMachine virtual_machine = 1;
 }
 
+// Set at most one of iso_name and url; neither ejects the media. On a
+// running VM a url is opened immediately, so an image the server cannot
+// stream fails the request.
 message UpdateVMCDROMRequest {
   string id = 1;
   string cdrom_id = 2;
   string iso_name = 3;
+  string url = 4;
 }
 
 message UpdateVMCDROMResponse {

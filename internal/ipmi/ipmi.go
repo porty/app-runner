@@ -3,12 +3,15 @@ package ipmi
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net"
+	"net/http"
 	"net/netip"
 	"sync"
+	"time"
 
 	"github.com/bougou/go-ipmi/pkg/bmc"
 	"github.com/bougou/go-ipmi/pkg/hal"
@@ -37,6 +40,7 @@ var cipherSuites = []types.CipherSuiteID{types.CipherSuiteID17, types.CipherSuit
 
 type endpoint struct {
 	server     *server.Server
+	redfish    *http.Server
 	bridge     string
 	address    netip.Addr
 	prefixBits int
@@ -64,15 +68,28 @@ type Subnets interface {
 	EnsureGateway(bridge string) error
 }
 
+// Options adds a Redfish service to every virtual BMC. Without Redfish a
+// BMC speaks only IPMI.
+type Options struct {
+	// Redfish builds the Redfish handler for a VM.
+	Redfish func(vmID string) http.Handler
+	// Certificate is presented by every BMC's HTTPS listener.
+	Certificate tls.Certificate
+	// RedfishPort is the TCP port the HTTPS listener binds on each BMC
+	// address.
+	RedfishPort int
+}
+
 type Manager struct {
 	mu       sync.Mutex
 	vms      *vm.Manager
 	subnets  Subnets
+	options  Options
 	runtimes map[string]*endpoint
 }
 
-func NewManager(vms *vm.Manager, subnets Subnets) *Manager {
-	return &Manager{vms: vms, subnets: subnets, runtimes: make(map[string]*endpoint)}
+func NewManager(vms *vm.Manager, subnets Subnets, options Options) *Manager {
+	return &Manager{vms: vms, subnets: subnets, options: options, runtimes: make(map[string]*endpoint)}
 }
 
 func (m *Manager) Configure(machine vm.VirtualMachine) error {
@@ -130,6 +147,18 @@ func (m *Manager) Configure(machine vm.VirtualMachine) error {
 		server: bmcServer,
 	}
 	m.runtimes[machine.ID] = runtime
+	// Redfish is an addition to the BMC: if its port is unavailable the BMC
+	// keeps serving IPMI and reports why Redfish is missing.
+	if m.options.Redfish != nil {
+		redfishServer, err := m.startRedfish(machine.ID, address)
+		if err != nil {
+			runtime.lastError = err.Error()
+			slog.Warn("Redfish service unavailable", "machine", machine.Name, "address", address, "error", err)
+		} else {
+			runtime.redfish = redfishServer
+			slog.Info("Redfish service started", "machine", machine.Name, "address", address, "port", m.options.RedfishPort)
+		}
+	}
 	go func() {
 		err := runtime.server.Serve(context.Background())
 		m.mu.Lock()
@@ -145,6 +174,31 @@ func (m *Manager) Configure(machine vm.VirtualMachine) error {
 	}()
 	slog.Info("IPMI server started", "machine", machine.Name, "bridge", machine.IPMI.BridgeName, "address", address, "port", Port)
 	return nil
+}
+
+// startRedfish serves the VM's Redfish service over HTTPS on the BMC
+// address.
+func (m *Manager) startRedfish(vmID string, address netip.Addr) (*http.Server, error) {
+	listener, err := net.Listen("tcp", net.JoinHostPort(address.String(), fmt.Sprint(m.options.RedfishPort)))
+	if err != nil {
+		return nil, fmt.Errorf("start Redfish HTTPS listener: %w", err)
+	}
+	httpsServer := &http.Server{
+		Handler:           m.options.Redfish(vmID),
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       2 * time.Minute,
+		// Clients probing with plain HTTP or rejecting the self-signed
+		// certificate are routine; keep their handshake errors out of
+		// the log unless debugging.
+		ErrorLog: slog.NewLogLogger(slog.Default().Handler(), slog.LevelDebug),
+	}
+	tlsListener := tls.NewListener(listener, &tls.Config{Certificates: []tls.Certificate{m.options.Certificate}, MinVersion: tls.VersionTLS12})
+	go func() {
+		if err := httpsServer.Serve(tlsListener); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			slog.Error("Redfish server stopped unexpectedly", "address", address, "error", err)
+		}
+	}()
+	return httpsServer, nil
 }
 
 // newBMCServer builds the RMCP+ (lanplus) BMC for one VM with a single
@@ -179,6 +233,9 @@ func (m *Manager) disableLocked(id string) {
 	}
 	delete(m.runtimes, id)
 	_ = runtime.server.Close()
+	if runtime.redfish != nil {
+		_ = runtime.redfish.Close()
+	}
 	prefix := netip.PrefixFrom(runtime.address, runtime.prefixBits)
 	if err := removeAddress(runtime.bridge, prefix); err != nil {
 		slog.Warn("remove IPMI bridge address", "bridge", runtime.bridge, "address", runtime.address, "error", err)
@@ -386,7 +443,7 @@ func (h *chassisHAL) SetBootFlags(_ context.Context, flags *types.BootOptionPara
 	default:
 		return hal.ErrNotSupported
 	}
-	return h.manager.SetIPMIBootFlags(h.vmID, uint8(flags.BootDeviceSelector), flags.Persist)
+	return h.manager.SetIPMIBootFlags(h.vmID, uint8(flags.BootDeviceSelector), flags.Persist, flags.BIOSBootType == types.BIOSBootTypeEFI)
 }
 func (h *chassisHAL) GetBootFlags(context.Context) (*types.BootOptionParam_BootFlags, error) {
 	machine, err := h.manager.Get(h.vmID)

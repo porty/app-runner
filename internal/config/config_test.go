@@ -70,3 +70,69 @@ func TestPrepareDirectoriesCreatesStorage(t *testing.T) {
 		}
 	}
 }
+
+func TestRedfishDefaultsToASecuredBMC(t *testing.T) {
+	settings, err := Load(nil, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	redfish := settings.Redfish
+	if redfish.Port != 443 || redfish.KCSPrivilege != "Operator" || redfish.HostInterface.InterfaceEnabled ||
+		redfish.HostInterface.CredentialBootstrapping.Enabled || redfish.HostInterface.CredentialBootstrapping.EnableAfterReset {
+		t.Fatalf("Redfish defaults are not secured: %+v", redfish)
+	}
+}
+
+func TestRedfishCanBeConfiguredWideOpen(t *testing.T) {
+	workingDirectory := t.TempDir()
+	contents := []byte(`{"redfish":{"kcs_privilege":"Administrator","host_interface":{"interface_enabled":true,
+		"credential_bootstrapping":{"enabled":true,"enable_after_reset":true}}}}`)
+	if err := os.WriteFile(filepath.Join(workingDirectory, defaultConfigName), contents, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	settings, err := Load([]string{"-redfish-port", "8443"}, workingDirectory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	redfish := settings.Redfish
+	bootstrapping := redfish.HostInterface.CredentialBootstrapping
+	if redfish.Port != 8443 || redfish.KCSPrivilege != "Administrator" || !redfish.HostInterface.InterfaceEnabled ||
+		!bootstrapping.Enabled || !bootstrapping.EnableAfterReset || bootstrapping.RoleID != "Administrator" {
+		t.Fatalf("wide open Redfish settings were not applied: %+v", redfish)
+	}
+}
+
+func TestRedfishRejectsUnknownPrivileges(t *testing.T) {
+	for _, contents := range []string{
+		`{"redfish":{"kcs_privilege":"root"}}`,
+		`{"redfish":{"host_interface":{"credential_bootstrapping":{"role_id":"God"}}}}`,
+		`{"redfish":{"port":0}}`,
+	} {
+		workingDirectory := t.TempDir()
+		if err := os.WriteFile(filepath.Join(workingDirectory, defaultConfigName), []byte(contents), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Load(nil, workingDirectory); err == nil {
+			t.Errorf("%s was accepted", contents)
+		}
+	}
+}
+
+func TestURLMediaTuningIsConfigurableAndValidated(t *testing.T) {
+	workingDirectory := t.TempDir()
+	if err := os.WriteFile(filepath.Join(workingDirectory, defaultConfigName), []byte(`{"url_media":{"readahead_kib":16384,"timeout_seconds":60}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	settings, err := Load(nil, workingDirectory)
+	if err != nil || settings.URLMedia.ReadaheadBytes() != 16<<20 || settings.URLMedia.TimeoutSeconds != 60 {
+		t.Fatalf("URL media = %+v, %v", settings.URLMedia, err)
+	}
+	for _, contents := range []string{`{"url_media":{"timeout_seconds":0}}`, `{"url_media":{"readahead_kib":-1}}`, `{"url_media":{"timeout_seconds":20000}}`} {
+		if err := os.WriteFile(filepath.Join(workingDirectory, defaultConfigName), []byte(contents), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Load(nil, workingDirectory); err == nil {
+			t.Errorf("%s was accepted", contents)
+		}
+	}
+}

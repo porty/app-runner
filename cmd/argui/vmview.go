@@ -196,7 +196,7 @@ func vmRow(vm *apprunnerv1.VirtualMachine) []string {
 		media = append(media, diskLabel(index, disk))
 	}
 	for _, cdrom := range vm.GetCdroms() {
-		media = append(media, "CD-ROM · "+firstNonEmpty(cdrom.GetIsoName(), "empty"))
+		media = append(media, "CD-ROM · "+cdromMediaLabel(cdrom))
 	}
 	if len(media) == 0 {
 		media = []string{"No media"}

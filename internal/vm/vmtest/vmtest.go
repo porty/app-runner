@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -37,11 +38,14 @@ type FakeHypervisor struct {
 	GracefulStopped bool
 	ForcedStop      bool
 	ResetCalled     bool
+	NMIs            int
 	BootOrders      []uint8
 	OnExit          func(int, error)
 	ChangedCDROM    string
-	ChangedISO      string
-	LinkedSource    string
+	ChangedMedia    vm.MediaSource
+	// ChangeErr, when set, fails live media changes.
+	ChangeErr    error
+	LinkedSource string
 }
 
 func NewFakeHypervisor() *FakeHypervisor {
@@ -88,15 +92,32 @@ func (h *FakeHypervisor) Reset(vm.VirtualMachine) error {
 	return nil
 }
 
+func (h *FakeHypervisor) InjectNMI(vm.VirtualMachine) error {
+	h.NMIs++
+	return nil
+}
+
 func (h *FakeHypervisor) SetBootOrder(machine vm.VirtualMachine) error {
 	h.BootOrders = append(h.BootOrders, machine.IPMI.BootDevice)
 	return nil
 }
 
-func (h *FakeHypervisor) ChangeCDROMMedia(_ vm.VirtualMachine, cdromID, isoPath string) error {
+func (h *FakeHypervisor) ChangeCDROMMedia(_ vm.VirtualMachine, cdromID string, media vm.MediaSource) error {
+	if h.ChangeErr != nil {
+		return h.ChangeErr
+	}
 	h.ChangedCDROM = cdromID
-	h.ChangedISO = isoPath
+	h.ChangedMedia = media
 	return nil
+}
+
+// ProbeMediaURL accepts media URLs on hosts named "media.example" and
+// rejects the rest as unreachable, without any network access.
+func ProbeMediaURL(_ context.Context, url string) error {
+	if strings.Contains(url, "://media.example/") {
+		return nil
+	}
+	return errors.New("connection refused")
 }
 
 // Capabilities reports a host with QEMU and KVM available.
@@ -120,6 +141,7 @@ func NewManager(t *testing.T) (*vm.Manager, *FakeHypervisor, config.Config) {
 		Settings: settings, Store: &MemoryStore{}, Hypervisor: hypervisor, Capabilities: Capabilities,
 		BridgeCapability: func(string) (bool, string) { return true, "" },
 		NewID:            func() (string, error) { return "vm-id", nil },
+		ProbeMediaURL:    ProbeMediaURL,
 		Now:              func() time.Time { return time.Date(2026, 8, 19, 1, 2, 3, 0, time.UTC) },
 	})
 	if err != nil {

@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	apprunnerv1 "github.com/roflware/app-runner/internal/gen/apprunner/v1"
 )
 
 func vmListServer(t *testing.T) *httptest.Server {
@@ -383,5 +385,34 @@ func TestVMStopForceAfterIsNotTheRequestTimeout(t *testing.T) {
 	}
 	if request.ID != "vm-1" || request.Force || request.TimeoutSeconds != 90 {
 		t.Errorf("request = %+v, want a graceful stop escalating after 90s", request)
+	}
+}
+
+func TestDiskSpecParsesBusAndSerial(t *testing.T) {
+	spec, err := diskSpec("960,nvme,serial=LAB-OS-0001")
+	if err != nil || spec.GetSizeGib() != 960 || spec.GetBus() != apprunnerv1.DiskBus_DISK_BUS_NVME || spec.GetSerial() != "LAB-OS-0001" || spec.GetSourceImage() != "" {
+		t.Fatalf("diskSpec = %v, %v", spec, err)
+	}
+	spec, err = diskSpec("40:ubuntu.img,virtio")
+	if err != nil || spec.GetSourceImage() != "ubuntu.img" || spec.GetBus() != apprunnerv1.DiskBus_DISK_BUS_VIRTIO {
+		t.Fatalf("diskSpec = %v, %v", spec, err)
+	}
+	for _, value := range []string{"20,scsi", "x,nvme", "0"} {
+		if _, err := diskSpec(value); err == nil {
+			t.Errorf("diskSpec(%q) should fail", value)
+		}
+	}
+}
+
+func TestCDROMMediaRecognisesURLs(t *testing.T) {
+	for value, want := range map[string][2]string{
+		"installer.iso":               {"installer.iso", ""},
+		"":                            {"", ""},
+		"http://10.0.0.5/a.iso":       {"", "http://10.0.0.5/a.iso"},
+		"HTTPS://media.example/a.iso": {"", "HTTPS://media.example/a.iso"},
+	} {
+		if iso, url := cdromMedia(value); iso != want[0] || url != want[1] {
+			t.Errorf("cdromMedia(%q) = %q, %q", value, iso, url)
+		}
 	}
 }

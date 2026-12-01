@@ -21,6 +21,7 @@ import (
 	"github.com/roflware/app-runner/internal/ipmi"
 	"github.com/roflware/app-runner/internal/nat"
 	"github.com/roflware/app-runner/internal/qemu"
+	"github.com/roflware/app-runner/internal/redfish"
 	"github.com/roflware/app-runner/internal/serialconsole"
 	"github.com/roflware/app-runner/internal/storage"
 	"github.com/roflware/app-runner/internal/vm"
@@ -77,7 +78,14 @@ func Run(args []string, frontend fs.FS) error {
 	if err != nil {
 		return err
 	}
-	bmcService := ipmi.NewManager(machines, dhcpService)
+	bmcOptions := ipmi.Options{RedfishPort: settings.Redfish.Port}
+	if certificate, err := redfish.LoadOrCreateCertificate(settings.RedfishTLSPath()); err != nil {
+		slog.Warn("virtual BMCs will serve IPMI only; the Redfish certificate is unavailable", "error", err)
+	} else {
+		bmcOptions.Certificate = certificate
+		bmcOptions.Redfish = func(vmID string) http.Handler { return redfish.NewService(machines, vmID, settings.Redfish) }
+	}
+	bmcService := ipmi.NewManager(machines, dhcpService, bmcOptions)
 	machines.SetIPMIController(bmcService)
 	vms, err := machines.List()
 	if err != nil {

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { addVMNIC, applyNetworkChange, cloneVM, configureBridge, configureVMCloudInit, configureVMIPMI, createCloudInitTemplate, createVM, deleteCloudInitTemplate, downloadStorageFile, getNetworkingStatus, listCloudInitTemplates, listDiskImages, listStorage, listVMs, rebootVM, updateCloudInitTemplate, uploadStorageFiles } from './api'
+import { addVMNIC, applyNetworkChange, cloneVM, configureBridge, configureVMCloudInit, configureVMIPMI, createCloudInitTemplate, createVM, deleteCloudInitTemplate, diskSerialValid, downloadStorageFile, getNetworkingStatus, listCloudInitTemplates, listDiskImages, listStorage, listVMs, mediaURLValid, rebootVM, updateCloudInitTemplate, updateVMCDROM, uploadStorageFiles } from './api'
 
 describe('Twirp API client', () => {
   afterEach(() => {
@@ -329,5 +329,32 @@ describe('Twirp API client', () => {
       method: 'POST',
       body: JSON.stringify({ root: 'iso', directory: '', url: 'https://example.com/installer.iso' }),
     }))
+  })
+
+  it('accepts disk serials the backend accepts', () => {
+    expect(diskSerialValid(undefined)).toBe(true)
+    expect(diskSerialValid('LAB-OS_0001.a')).toBe(true)
+    expect(diskSerialValid('A'.repeat(21))).toBe(false)
+    expect(diskSerialValid('has,comma')).toBe(false)
+    expect(diskSerialValid('has space')).toBe(false)
+  })
+
+  it('accepts only http and https media URLs', () => {
+    expect(mediaURLValid('')).toBe(true)
+    expect(mediaURLValid('http://10.0.0.5:8080/install.iso')).toBe(true)
+    expect(mediaURLValid('https://media.example/a.iso')).toBe(true)
+    expect(mediaURLValid('file:///etc/passwd')).toBe(false)
+    expect(mediaURLValid('ftp://host/a.iso')).toBe(false)
+    expect(mediaURLValid('https://user:pw@host/a.iso')).toBe(false)
+    expect(mediaURLValid('installer.iso')).toBe(false)
+  })
+
+  it('sends streamed CD-ROM media as a URL', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ virtual_machine: { id: 'vm-1' } }), { status: 200, headers: { 'Content-Type': 'application/json' } }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+    await updateVMCDROM('vm-1', 'c1', { url: 'http://media.example/a.iso' })
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ id: 'vm-1', cdrom_id: 'c1', iso_name: '', url: 'http://media.example/a.iso' })
   })
 })

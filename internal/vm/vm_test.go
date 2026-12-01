@@ -1,8 +1,11 @@
 package vm
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -47,13 +50,14 @@ type fakeHypervisor struct {
 	running      map[int]bool
 	nextPID      int
 	gracefulStop bool
+	gracefulErr  error
 	forcedStop   bool
 	reset        bool
 	bootOrders   []uint8
 	bootOrderErr error
 	onExit       func(int, error)
 	changedCDROM string
-	changedISO   string
+	changedMedia MediaSource
 	linkedSource string
 }
 
@@ -83,7 +87,7 @@ func (h *fakeHypervisor) IsRunning(vm VirtualMachine) bool {
 
 func (h *fakeHypervisor) GracefulStop(vm VirtualMachine) error {
 	h.gracefulStop = true
-	return nil
+	return h.gracefulErr
 }
 
 func (h *fakeHypervisor) ForceStop(vm VirtualMachine) error {
@@ -101,14 +105,18 @@ func (h *fakeHypervisor) Reset(VirtualMachine) error {
 	return nil
 }
 
+func (h *fakeHypervisor) InjectNMI(VirtualMachine) error {
+	return nil
+}
+
 func (h *fakeHypervisor) SetBootOrder(vm VirtualMachine) error {
 	h.bootOrders = append(h.bootOrders, vm.IPMI.BootDevice)
 	return h.bootOrderErr
 }
 
-func (h *fakeHypervisor) ChangeCDROMMedia(_ VirtualMachine, cdromID, isoPath string) error {
+func (h *fakeHypervisor) ChangeCDROMMedia(_ VirtualMachine, cdromID string, media MediaSource) error {
 	h.changedCDROM = cdromID
-	h.changedISO = isoPath
+	h.changedMedia = media
 	return nil
 }
 
@@ -116,6 +124,14 @@ func ptr[T any](value T) *T { return &value }
 
 func testCapabilities() HostCapabilities {
 	return HostCapabilities{QEMUAvailable: true, KVMAvailable: true}
+}
+
+// fakeProbeMediaURL accepts URLs on media.example and refuses the rest.
+func fakeProbeMediaURL(_ context.Context, url string) error {
+	if strings.Contains(url, "://media.example/") {
+		return nil
+	}
+	return errors.New("connection refused")
 }
 
 func newTestVMManager(t *testing.T) (*Manager, *fakeHypervisor, config.Config) {
@@ -137,6 +153,7 @@ func newTestVMManager(t *testing.T) (*Manager, *fakeHypervisor, config.Config) {
 		t.Fatal(err)
 	}
 	manager.newID = func() (string, error) { return "vm-id", nil }
+	manager.probeMediaURL = fakeProbeMediaURL
 	manager.now = func() time.Time { return time.Date(2026, 8, 19, 1, 2, 3, 0, time.UTC) }
 	return manager, hypervisor, settings
 }
@@ -403,7 +420,7 @@ func TestVMManagerClonesStoppedVMWithIndependentIdentityAndDisks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	source, err = manager.AddCDROM(source.ID, "tools.iso")
+	source, err = manager.AddCDROM(source.ID, CDROMSpec{ISOName: "tools.iso"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -520,8 +537,8 @@ func TestVMManagerUpdatesSettingsAndDevices(t *testing.T) {
 	if err != nil || vm.Name != "renamed-vm" || vm.Description != "Build worker" || vm.CPUs != 4 || vm.MemoryMiB != 4096 {
 		t.Fatalf("settings were not persisted while running: %#v, %v", vm, err)
 	}
-	vm, err = manager.UpdateCDROM(vm.ID, vm.CDROMs[0].ID, "tools.iso")
-	if err != nil || hypervisor.changedCDROM != vm.CDROMs[0].ID || hypervisor.changedISO != filepath.Join(settings.ISODir, "tools.iso") {
+	vm, err = manager.UpdateCDROM(vm.ID, vm.CDROMs[0].ID, CDROMSpec{ISOName: "tools.iso"})
+	if err != nil || hypervisor.changedCDROM != vm.CDROMs[0].ID || hypervisor.changedMedia.Path != filepath.Join(settings.ISODir, "tools.iso") {
 		t.Fatalf("live CD-ROM update was not applied: %#v, %v", hypervisor, err)
 	}
 	if _, err := manager.AddDisk(context.Background(), vm.ID, DiskSpec{SizeGiB: 5}); !errors.Is(err, ErrDeviceRunning) {
@@ -551,7 +568,7 @@ func TestVMManagerUpdatesSettingsAndDevices(t *testing.T) {
 	if err != nil || len(vm.Disks) != 1 {
 		t.Fatalf("data disk was not removed: %#v, %v", vm, err)
 	}
-	vm, err = manager.AddCDROM(vm.ID, "")
+	vm, err = manager.AddCDROM(vm.ID, CDROMSpec{})
 	if err != nil || len(vm.CDROMs) != 2 || vm.CDROMs[1].ISOName != "" {
 		t.Fatalf("empty CD-ROM was not added: %#v, %v", vm, err)
 	}
@@ -968,7 +985,7 @@ func TestOneShotIPMIBootDeviceAppliesToOneBoot(t *testing.T) {
 	}
 
 	// Set while stopped: the launch uses it, then the order is restored.
-	if err := manager.SetIPMIBootFlags(machine.ID, pxe, false); err != nil {
+	if err := manager.SetIPMIBootFlags(machine.ID, pxe, false, false); err != nil {
 		t.Fatal(err)
 	}
 	if len(hypervisor.bootOrders) != 0 {
@@ -984,7 +1001,7 @@ func TestOneShotIPMIBootDeviceAppliesToOneBoot(t *testing.T) {
 
 	// Set while running: it is applied for the next reset, which uses it.
 	hypervisor.bootOrders = nil
-	if err := manager.SetIPMIBootFlags(machine.ID, pxe, false); err != nil {
+	if err := manager.SetIPMIBootFlags(machine.ID, pxe, false, false); err != nil {
 		t.Fatal(err)
 	}
 	if err := manager.Reset(machine.ID); err != nil {
@@ -997,7 +1014,7 @@ func TestOneShotIPMIBootDeviceAppliesToOneBoot(t *testing.T) {
 
 	// A persistent device stays selected and is never reverted.
 	hypervisor.bootOrders = nil
-	if err := manager.SetIPMIBootFlags(machine.ID, pxe, true); err != nil {
+	if err := manager.SetIPMIBootFlags(machine.ID, pxe, true, false); err != nil {
 		t.Fatal(err)
 	}
 	if err := manager.Reset(machine.ID); err != nil {
@@ -1009,7 +1026,217 @@ func TestOneShotIPMIBootDeviceAppliesToOneBoot(t *testing.T) {
 	}
 
 	hypervisor.bootOrderErr = errors.New("QMP unavailable")
-	if err := manager.SetIPMIBootFlags(machine.ID, 2, false); err == nil {
+	if err := manager.SetIPMIBootFlags(machine.ID, 2, false, false); err == nil {
 		t.Fatal("a boot device that could not reach the running VM was reported as applied")
+	}
+}
+
+func TestVMManagerCreatesNVMeDisksWithSerials(t *testing.T) {
+	manager, _, _ := newTestVMManager(t)
+	options := installerVMOptions("nvme")
+	options.Disks = []DiskSpec{
+		{SizeGiB: 894, Bus: DiskBusNVMe, Serial: " LAB-OS-0001 "},
+		{SizeGiB: 1788, Bus: DiskBusNVMe, Serial: "LAB-DATA-0001"},
+		{SizeGiB: 20, Bus: DiskBusNVMe},
+		{SizeGiB: 20},
+	}
+	machine, err := manager.Create(context.Background(), options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	disks := machine.Disks
+	if disks[0].Bus != DiskBusNVMe || disks[0].Serial != "LAB-OS-0001" || disks[1].Serial != "LAB-DATA-0001" {
+		t.Fatalf("NVMe disks lost their bus or serial: %#v", disks)
+	}
+	if disks[2].Serial == "" || len(disks[2].Serial) > validate.MaxDiskSerialLength || validate.DiskSerial(disks[2].Serial) != nil {
+		t.Fatalf("an NVMe disk without a serial needs a valid generated one: %#v", disks[2])
+	}
+	if disks[3].Bus != DiskBusVirtio || disks[3].Serial != "" {
+		t.Fatalf("disks default to virtio without a serial: %#v", disks[3])
+	}
+
+	machine, err = manager.AddDisk(context.Background(), machine.ID, DiskSpec{SizeGiB: 1788, Bus: DiskBusNVMe, Serial: "LAB-DATA-0002"})
+	if err != nil || machine.Disks[4].Serial != "LAB-DATA-0002" {
+		t.Fatalf("AddDisk did not attach an NVMe disk: %#v, %v", machine.Disks, err)
+	}
+	_, err = manager.AddDisk(context.Background(), machine.ID, DiskSpec{SizeGiB: 1, Bus: DiskBusNVMe, Serial: "lab-data-0002"})
+	var fieldErr *validate.FieldError
+	if !errors.As(err, &fieldErr) || fieldErr.Field != "serial" {
+		t.Fatalf("a serial already used by the VM must be rejected: %v", err)
+	}
+}
+
+func TestVMManagerRejectsInvalidDiskBusesAndSerials(t *testing.T) {
+	manager, _, _ := newTestVMManager(t)
+	for name, disks := range map[string][]DiskSpec{
+		"unknown bus":       {{SizeGiB: 1, Bus: "ide"}},
+		"serial with comma": {{SizeGiB: 1, Bus: DiskBusNVMe, Serial: "A,drive=x"}},
+		"serial too long":   {{SizeGiB: 1, Bus: DiskBusNVMe, Serial: strings.Repeat("S", 21)}},
+		"duplicate serials": {{SizeGiB: 1, Bus: DiskBusNVMe, Serial: "SAME"}, {SizeGiB: 1, Bus: DiskBusVirtio, Serial: "same"}},
+	} {
+		options := installerVMOptions("disks")
+		options.Disks = disks
+		_, err := manager.Create(context.Background(), options)
+		var fieldErr *validate.FieldError
+		if !errors.As(err, &fieldErr) {
+			t.Errorf("%s was not rejected as a field error: %v", name, err)
+		}
+	}
+}
+
+func TestStoredDisksWithoutABusLoadAsVirtio(t *testing.T) {
+	store := &memoryVMStore{vms: []VirtualMachine{{
+		ID: "old", Name: "old", CPUs: 1, MemoryMiB: 512, Status: StatusStopped,
+		Disks: []Disk{{ID: "d0", SizeGiB: 10}},
+	}}}
+	settings := config.Default(t.TempDir())
+	manager, err := NewManager(ManagerOptions{Settings: settings, Store: store, Hypervisor: newFakeHypervisor(), Capabilities: testCapabilities})
+	if err != nil {
+		t.Fatal(err)
+	}
+	machine, err := manager.Get("old")
+	if err != nil || machine.Disks[0].Bus != DiskBusVirtio || machine.Disks[0].Serial != "" {
+		t.Fatalf("stored disk did not load as virtio: %#v, %v", machine.Disks, err)
+	}
+}
+
+func TestVMManagerStreamsCDROMMediaFromURLs(t *testing.T) {
+	manager, hypervisor, settings := newTestVMManager(t)
+	options := installerVMOptions("stream")
+	options.CDROMs = []CDROMSpec{{URL: " http://media.example/install.iso "}}
+	machine, err := manager.Create(context.Background(), options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if machine.CDROMs[0].URL != "http://media.example/install.iso" || machine.CDROMs[0].ISOName != "" || !machine.CDROMs[0].HasMedia() {
+		t.Fatalf("CD-ROM URL was not stored: %#v", machine.CDROMs)
+	}
+	if _, err := manager.Start(machine.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	machine, err = manager.UpdateCDROM(machine.ID, machine.CDROMs[0].ID, CDROMSpec{URL: "https://media.example/other.iso"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hypervisor.changedMedia != (MediaSource{URL: "https://media.example/other.iso"}) || machine.CDROMs[0].URL != "https://media.example/other.iso" {
+		t.Fatalf("live URL change = %#v, drive %#v", hypervisor.changedMedia, machine.CDROMs[0])
+	}
+	machine, err = manager.UpdateCDROM(machine.ID, machine.CDROMs[0].ID, CDROMSpec{ISOName: "installer.iso"})
+	if err != nil || machine.CDROMs[0].URL != "" || hypervisor.changedMedia != (MediaSource{Path: filepath.Join(settings.ISODir, "installer.iso")}) {
+		t.Fatalf("switching to an ISO = %#v, %#v, %v", hypervisor.changedMedia, machine.CDROMs[0], err)
+	}
+
+	// A URL the server cannot stream is reported and changes nothing.
+	hypervisor.changedMedia = MediaSource{}
+	_, err = manager.UpdateCDROM(machine.ID, machine.CDROMs[0].ID, CDROMSpec{URL: "http://unreachable.example/x.iso"})
+	if err == nil || !strings.Contains(err.Error(), "connection refused") || !strings.Contains(err.Error(), "unreachable.example") {
+		t.Fatalf("an unreachable URL must fail with its cause: %v", err)
+	}
+	machine, _ = manager.Get(machine.ID)
+	if hypervisor.changedMedia != (MediaSource{}) || machine.CDROMs[0].ISOName != "installer.iso" {
+		t.Fatalf("a failed probe must leave the media alone: %#v", machine.CDROMs[0])
+	}
+}
+
+func TestVMManagerRejectsInvalidCDROMMedia(t *testing.T) {
+	manager, _, _ := newTestVMManager(t)
+	for name, spec := range map[string]CDROMSpec{
+		"both ISO and URL": {ISOName: "installer.iso", URL: "http://media.example/a.iso"},
+		"file URL":         {URL: "file:///etc/passwd"},
+		"credentials":      {URL: "https://user:pass@media.example/a.iso"},
+		"relative":         {URL: "a.iso"},
+	} {
+		options := installerVMOptions("media")
+		options.CDROMs = []CDROMSpec{spec}
+		_, err := manager.Create(context.Background(), options)
+		var fieldErr *validate.FieldError
+		if !errors.As(err, &fieldErr) || fieldErr.Field != "url" {
+			t.Errorf("%s was not rejected as a url field error: %v", name, err)
+		}
+	}
+}
+
+func TestStartReportsUnreachableMediaURLs(t *testing.T) {
+	manager, _, _ := newTestVMManager(t)
+	options := installerVMOptions("offline")
+	options.CDROMs = []CDROMSpec{{URL: "http://offline.example/install.iso"}}
+	machine, err := manager.Create(context.Background(), options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manager.Start(machine.ID); err == nil || !strings.Contains(err.Error(), "offline.example") {
+		t.Fatalf("Start should report the unreachable media URL: %v", err)
+	}
+	if machine, _ = manager.Get(machine.ID); machine.Status != StatusStopped {
+		t.Fatalf("VM started without its media: %#v", machine)
+	}
+}
+
+func TestProbeMediaURLRequiresRangeRequests(t *testing.T) {
+	image := bytes.Repeat([]byte("iso"), 1000)
+	ranged := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		http.ServeContent(response, request, "install.iso", time.Time{}, bytes.NewReader(image))
+	}))
+	t.Cleanup(ranged.Close)
+	whole := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, _ *http.Request) {
+		_, _ = response.Write(image)
+	}))
+	t.Cleanup(whole.Close)
+	if err := probeMediaURL(context.Background(), ranged.URL+"/install.iso"); err != nil {
+		t.Fatalf("a range-capable server was rejected: %v", err)
+	}
+	if err := probeMediaURL(context.Background(), whole.URL+"/install.iso"); err == nil || !strings.Contains(err.Error(), "range") {
+		t.Fatalf("a server without range support must be rejected: %v", err)
+	}
+	missing := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(missing.Close)
+	if err := probeMediaURL(context.Background(), missing.URL+"/install.iso"); err == nil || !strings.Contains(err.Error(), "404") {
+		t.Fatalf("a missing image must report the status: %v", err)
+	}
+}
+
+func TestGracefulStopWithDeadlineForcesAHungQEMU(t *testing.T) {
+	manager, hypervisor, _ := newTestVMManager(t)
+	vm, err := manager.Create(context.Background(), installerVMOptions("hung"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manager.Start(vm.ID); err != nil {
+		t.Fatal(err)
+	}
+	// A wedged QEMU no longer answers QMP.
+	hypervisor.gracefulErr = errors.New("connect to QMP: i/o timeout")
+	if _, err := manager.Stop(vm.ID, false, 0); err == nil || hypervisor.forcedStop {
+		t.Fatalf("a graceful stop without a deadline must report the failure and not force: %v", err)
+	}
+	stopped, err := manager.Stop(vm.ID, false, time.Minute)
+	if err != nil || !hypervisor.forcedStop || stopped.Status != StatusStopped {
+		t.Fatalf("a graceful stop with a deadline must force a hung QEMU off: %#v, %v", stopped, err)
+	}
+}
+
+func TestGracefulStopEscalatesToForceAfterTheDeadline(t *testing.T) {
+	manager, hypervisor, _ := newTestVMManager(t)
+	vm, err := manager.Create(context.Background(), installerVMOptions("ignores"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manager.Start(vm.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manager.Stop(vm.ID, false, 20*time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		machine, _ := manager.Get(vm.ID)
+		if machine.Status == StatusStopped && hypervisor.forcedStop {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("an ignored shutdown was not forced: %#v", machine)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }

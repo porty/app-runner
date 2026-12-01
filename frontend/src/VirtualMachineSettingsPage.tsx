@@ -30,12 +30,14 @@ import {
   addVMNIC,
   configureVMCloudInit,
   configureVMIPMI,
+  diskSerialValid,
   getNetworkingStatus,
   getVM,
   listCloudInitTemplates,
   listDiskImages,
   listISOs,
   listVMs,
+  mediaURLValid,
   removeVMCDROM,
   removeVMDisk,
   removeVMNIC,
@@ -43,6 +45,7 @@ import {
   updateVMCDROM,
   updateVMNIC,
   type CloudInitTemplate,
+  type DiskBus,
   type DiskImage,
   type ISOImage,
   type NetworkingStatus,
@@ -99,7 +102,10 @@ export default function VirtualMachineSettingsPage() {
   const [tab, setTab] = useState<SettingsTab>('general')
   const [newDiskGiB, setNewDiskGiB] = useState(20)
   const [newDiskImage, setNewDiskImage] = useState('')
+  const [newDiskBus, setNewDiskBus] = useState<DiskBus>('DISK_BUS_VIRTIO')
+  const [newDiskSerial, setNewDiskSerial] = useState('')
   const [newCDROMISO, setNewCDROMISO] = useState('')
+  const [mediaURLs, setMediaURLs] = useState<Record<string, string>>({})
   const [newNIC, setNewNIC] = useState<VMNICSpec>({ mode: 'NETWORK_MODE_NAT' })
   const [nicEdits, setNICEdits] = useState<Record<string, VMNICSpec>>({})
   const [loading, setLoading] = useState(true)
@@ -272,7 +278,7 @@ export default function VirtualMachineSettingsPage() {
                       <Box>
                         <Typography variant="body2" sx={{ fontWeight: 650 }}>{index === 0 ? 'Boot disk' : `Disk ${index + 1}`}</Typography>
                         <Typography variant="caption" color="text.secondary">
-                          {disk.size_gib} GiB · qcow2{disk.source_image ? ` · linked to iso/${disk.source_image}` : ''}
+                          {disk.size_gib} GiB · {disk.bus === 'DISK_BUS_NVME' ? 'NVMe' : 'virtio'} · qcow2{disk.serial ? ` · serial ${disk.serial}` : ''}{disk.source_image ? ` · linked to iso/${disk.source_image}` : ''}
                         </Typography>
                       </Box>
                       <Button size="small" color="error" startIcon={<DeleteOutlineRounded />} disabled={active || busy} onClick={() => {
@@ -286,7 +292,12 @@ export default function VirtualMachineSettingsPage() {
                       <MenuItem value="">None (empty disk)</MenuItem>
                       {diskImages.map((image) => <MenuItem key={image.name} value={image.name}>{image.name}</MenuItem>)}
                     </TextField>
-                    <Button variant="outlined" startIcon={<AddRounded />} disabled={active || busy || newDiskGiB < 1 || newDiskGiB > 2048} onClick={() => void runDeviceOperation(() => addVMDisk(vm.id, { size_gib: newDiskGiB, source_image: newDiskImage || undefined }))}>Add disk</Button>
+                    <TextField select size="small" label="Bus" value={newDiskBus} onChange={(event) => setNewDiskBus(event.target.value as DiskBus)} sx={{ width: 120 }}>
+                      <MenuItem value="DISK_BUS_VIRTIO">virtio</MenuItem>
+                      <MenuItem value="DISK_BUS_NVME">NVMe</MenuItem>
+                    </TextField>
+                    <TextField size="small" label="Serial" value={newDiskSerial} onChange={(event) => setNewDiskSerial(event.target.value)} error={!diskSerialValid(newDiskSerial)} placeholder={newDiskBus === 'DISK_BUS_NVME' ? 'Generated' : 'None'} sx={{ width: 190 }} />
+                    <Button variant="outlined" startIcon={<AddRounded />} disabled={active || busy || newDiskGiB < 1 || newDiskGiB > 2048 || !diskSerialValid(newDiskSerial)} onClick={() => void runDeviceOperation(() => addVMDisk(vm.id, { size_gib: newDiskGiB, source_image: newDiskImage || undefined, bus: newDiskBus, serial: newDiskSerial.trim() || undefined }))}>Add disk</Button>
                   </Stack>
                 </Stack>
               </Box>
@@ -294,18 +305,25 @@ export default function VirtualMachineSettingsPage() {
               <Divider />
               <Box>
                 <Typography variant="h6">CD-ROM devices</Typography>
-                <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>ISO changes and ejects apply immediately. Adding or removing a device requires the VM to be stopped.</Typography>
+                <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>Media changes and ejects apply immediately. Media can be an ISO from storage or an image streamed on demand from an http or https server that supports range requests. Adding or removing a device requires the VM to be stopped.</Typography>
                 <Stack spacing={1}>
                   {(vm.cdroms ?? []).length === 0 && <Typography variant="body2" color="text.secondary">This virtual machine has no CD-ROM drives.</Typography>}
                   {(vm.cdroms ?? []).map((cdrom, index) => (
-                    <Stack key={cdrom.id} direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ alignItems: { sm: 'center' }, border: 1, borderColor: 'divider', borderRadius: 1.5, p: 1.25 }}>
-                      <Typography variant="body2" sx={{ fontWeight: 650, minWidth: 90 }}>CD-ROM {index + 1}</Typography>
-                      <TextField select fullWidth size="small" label="ISO media" value={cdrom.iso_name ?? ''} disabled={stopping || busy} onChange={(event) => void runDeviceOperation(() => updateVMCDROM(vm.id, cdrom.id, event.target.value))}>
-                        <MenuItem value="">Empty</MenuItem>
-                        {images.map((image) => <MenuItem key={image.name} value={image.name}>{image.name} · {formatBytes(image.size_bytes)}</MenuItem>)}
-                      </TextField>
-                      <Button size="small" startIcon={<EjectRounded />} disabled={!cdrom.iso_name || stopping || busy} onClick={() => void runDeviceOperation(() => updateVMCDROM(vm.id, cdrom.id, ''))}>Eject</Button>
-                      <Button size="small" color="error" disabled={active || busy} onClick={() => void runDeviceOperation(() => removeVMCDROM(vm.id, cdrom.id))}>Remove device</Button>
+                    <Stack key={cdrom.id} spacing={1} sx={{ border: 1, borderColor: 'divider', borderRadius: 1.5, p: 1.25 }}>
+                      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ alignItems: { sm: 'center' } }}>
+                        <Typography variant="body2" sx={{ fontWeight: 650, minWidth: 90 }}>CD-ROM {index + 1}</Typography>
+                        <TextField select fullWidth size="small" label="Media" value={cdrom.url ? '\u0000url' : cdrom.iso_name ?? ''} disabled={stopping || busy} onChange={(event) => void runDeviceOperation(() => updateVMCDROM(vm.id, cdrom.id, { iso_name: event.target.value }))}>
+                          <MenuItem value="">Empty</MenuItem>
+                          {cdrom.url && <MenuItem value={'\u0000url'} disabled>Streamed · {cdrom.url}</MenuItem>}
+                          {images.map((image) => <MenuItem key={image.name} value={image.name}>{image.name} · {formatBytes(image.size_bytes)}</MenuItem>)}
+                        </TextField>
+                        <Button size="small" startIcon={<EjectRounded />} disabled={!(cdrom.iso_name || cdrom.url) || stopping || busy} onClick={() => void runDeviceOperation(() => updateVMCDROM(vm.id, cdrom.id, {}))}>Eject</Button>
+                        <Button size="small" color="error" disabled={active || busy} onClick={() => void runDeviceOperation(() => removeVMCDROM(vm.id, cdrom.id))}>Remove device</Button>
+                      </Stack>
+                      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ alignItems: { sm: 'flex-start' } }}>
+                        <TextField fullWidth size="small" label="Stream from URL" placeholder="http://host/image.iso" value={mediaURLs[cdrom.id] ?? ''} disabled={stopping || busy} onChange={(event) => setMediaURLs({ ...mediaURLs, [cdrom.id]: event.target.value })} error={!mediaURLValid(mediaURLs[cdrom.id])} helperText={!mediaURLValid(mediaURLs[cdrom.id]) ? 'Use an http or https URL' : undefined} />
+                        <Button size="small" variant="outlined" disabled={!mediaURLs[cdrom.id]?.trim() || !mediaURLValid(mediaURLs[cdrom.id]) || stopping || busy} onClick={() => void runDeviceOperation(() => updateVMCDROM(vm.id, cdrom.id, { url: mediaURLs[cdrom.id].trim() }))}>Insert URL</Button>
+                      </Stack>
                     </Stack>
                   ))}
                   <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
@@ -313,7 +331,7 @@ export default function VirtualMachineSettingsPage() {
                       <MenuItem value="">Empty</MenuItem>
                       {images.map((image) => <MenuItem key={image.name} value={image.name}>{image.name}</MenuItem>)}
                     </TextField>
-                    <Button variant="outlined" startIcon={<AddRounded />} disabled={active || busy} onClick={() => void runDeviceOperation(() => addVMCDROM(vm.id, newCDROMISO))}>Add CD-ROM</Button>
+                    <Button variant="outlined" startIcon={<AddRounded />} disabled={active || busy} onClick={() => void runDeviceOperation(() => addVMCDROM(vm.id, { iso_name: newCDROMISO }))}>Add CD-ROM</Button>
                   </Stack>
                 </Stack>
               </Box>
