@@ -38,6 +38,33 @@ Slot `VirtualMediaN` is the VM's Nth CD-ROM drive. Give the VM one empty CD-ROM 
 
 Before anything changes, App Runner checks the URL with a byte-range request. A 404, a refused connection, or a server without range support (for example `python3 -m http.server`) fails the insert with a 400 that names the cause. On a running VM, the image is opened with `blockdev-add` and moved into the drive with the tray and medium QMP commands. QEMU's own fetch errors are reported the same way. Certificates are not verified (the slot reports `VerifyCertificate: false`).
 
+#### QEMU's curl driver loses read completions
+
+With QEMU 10.2.1 (Ubuntu `1:10.2.1+ds-1ubuntu3.3`) and libcurl 8.18.0, booting the Ubuntu 24.04.5 live-server ISO from an HTTP URL hangs intermittently. It typically stops after about 100–500 MiB, in early boot ("Timed out for waiting the udev queue being empty") or while starting services. The media server has answered every range request, and QEMU's HTTP connections sit idle with nothing queued, yet the guest's CD read never completes. The curl request timeout never fires, because curl considers the transfer finished.
+
+The cause is a QEMU bug fixed upstream in commit `6f7b0a23a6ea` ("block/curl: fix concurrent completion handling", backported to 10.1.5). `curl_multi_check_completion` handled only the first finished transfer per wakeup, so when two reads completed together the second was never reported. The installed 10.2.1 package does not include that fix.
+
+Two settings, both always applied, avoid it:
+
+- **One command in flight per CD-ROM.** The virtio-scsi controller that every CD-ROM attaches to is `cmd_per_lun=1`. With one guest read outstanding, QEMU never has two transfers to complete together.
+- **Explicit readahead and request timeout** on every curl node, at start (`-drive file.readahead=…,file.timeout=…`) and on live insertion (`blockdev-add`). With reads serialized, a 4 MiB readahead keeps streaming fast, and the timeout (QEMU's default is 5 s) turns a server that stops answering into guest I/O errors rather than a stall. Both are configurable:
+
+  ```json
+  "url_media": {"readahead_kib": 4096, "timeout_seconds": 30}
+  ```
+
+Tested with six standalone QEMU boots at a time, all streaming the same 3.8 GiB ISO from one local server:
+
+| configuration | reached the installer |
+|---|---|
+| QEMU defaults (256 KiB readahead) | 0 of 2 |
+| `readahead=4M` alone | 7 of 13 |
+| `readahead=4M` + `cmd_per_lun=1` (what App Runner uses) | 11 of 11, in about 90 s, each reading about 2.2 GiB |
+
+Readahead alone helps only because larger requests make simultaneous completions rarer. Once QEMU includes the upstream fix, `cmd_per_lun=1` can go. Larger readahead still makes streaming look less like a BMC, which fetches in smaller pieces.
+
+A QEMU stuck like this may stop answering QMP and ignore SIGTERM. App Runner's force stop (`ForceOff`, `arcli vm stop --force`, the UI's force stop) sends SIGKILL, and a graceful stop with a deadline (`arcli vm stop --force-after`) now forces the VM off immediately if QMP cannot even deliver the shutdown request.
+
 The same URL media is available outside Redfish: `arcli vm cdrom set VM CDROM_ID https://host/x.iso`, `--cdrom URL` on `vm create`, and the "Stream from URL" field in the web UI.
 
 ### Boot override

@@ -37,6 +37,37 @@ type Config struct {
 	// Redfish configures the Redfish service each virtual BMC serves next
 	// to IPMI.
 	Redfish Redfish `json:"redfish"`
+	// URLMedia tunes how QEMU streams CD-ROM media from URLs.
+	URLMedia URLMedia `json:"url_media"`
+}
+
+// URLMedia tunes QEMU's curl block driver for CD-ROM media streamed from a
+// URL. ReadaheadKiB is how much extra data each request fetches; with the
+// CD-ROM controller limited to one command at a time (see the qemu
+// package), 4 MiB keeps sequential reads fast. QEMU's default is 256 KiB.
+// TimeoutSeconds bounds each HTTP request, so a server that stops
+// answering produces I/O errors instead of a hung guest.
+type URLMedia struct {
+	ReadaheadKiB   int `json:"readahead_kib"`
+	TimeoutSeconds int `json:"timeout_seconds"`
+}
+
+// ReadaheadBytes is the readahead in bytes, as QEMU takes it.
+func (u URLMedia) ReadaheadBytes() int {
+	return u.ReadaheadKiB * 1024
+}
+
+func (u URLMedia) validate() error {
+	// QEMU requires a multiple of 512 bytes, which whole KiB always are,
+	// and rejects requests too large for its 32-bit range arithmetic.
+	if u.ReadaheadKiB < 0 || u.ReadaheadKiB > 256*1024 {
+		return fmt.Errorf("url_media.readahead_kib must be between 0 and 262144")
+	}
+	// QEMU's curl driver accepts at most 10000 seconds.
+	if u.TimeoutSeconds < 1 || u.TimeoutSeconds > 10000 {
+		return fmt.Errorf("url_media.timeout_seconds must be between 1 and 10000")
+	}
+	return nil
 }
 
 // Redfish configures the virtual BMCs' Redfish service. Port is the HTTPS
@@ -95,6 +126,7 @@ func Default(workingDirectory string) Config {
 		XorrisoBinary: "xorriso",
 		UEFICodePath:  uefiCodePath,
 		UEFIVarsPath:  uefiVarsPath,
+		URLMedia:      URLMedia{ReadaheadKiB: 4096, TimeoutSeconds: 30},
 		Redfish: Redfish{
 			Port:         443,
 			KCSPrivilege: "Operator",
@@ -158,6 +190,9 @@ func Load(args []string, workingDirectory string) (Config, error) {
 		return Config{}, fmt.Errorf("unexpected arguments: %s", strings.Join(flags.Args(), " "))
 	}
 	if err := settings.Redfish.validate(); err != nil {
+		return Config{}, err
+	}
+	if err := settings.URLMedia.validate(); err != nil {
 		return Config{}, err
 	}
 

@@ -220,7 +220,7 @@ func (q *Hypervisor) ChangeCDROMMedia(machine vm.VirtualMachine, cdromID string,
 	}
 	switch {
 	case media.URL != "":
-		err = session.insertURL(deviceID, media.URL)
+		err = session.insertURL(deviceID, q.curlBlockdev(media.URL))
 	case media.Path != "":
 		_, err = session.execute("blockdev-change-medium", map[string]any{
 			"id": deviceID, "filename": media.Path, "format": "raw", "read-only-mode": "retain",
@@ -250,13 +250,14 @@ const urlMediaNodePrefix = "urlmedia-"
 
 var urlMediaNodeSequence atomic.Uint64
 
-// insertURL opens url as a new node and moves it into the drive.
-func (s *qmpSession) insertURL(deviceID, url string) error {
+// insertURL opens a curl protocol node as a new raw node and moves it into
+// the drive.
+func (s *qmpSession) insertURL(deviceID string, file map[string]any) error {
 	node := fmt.Sprintf("%s%s-%d", urlMediaNodePrefix, deviceID, urlMediaNodeSequence.Add(1))
 	if _, err := s.execute("blockdev-add", map[string]any{
-		"driver": "raw", "node-name": node, "read-only": true, "file": curlBlockdev(url),
+		"driver": "raw", "node-name": node, "read-only": true, "file": file,
 	}); err != nil {
-		return fmt.Errorf("open %s: %w", url, err)
+		return fmt.Errorf("open %s: %w", file["url"], err)
 	}
 	for _, command := range []qmpCommand{
 		{"blockdev-open-tray", map[string]any{"id": deviceID, "force": true}},
@@ -272,10 +273,12 @@ func (s *qmpSession) insertURL(deviceID, url string) error {
 	return nil
 }
 
-// curlBlockdev is the protocol node for a media URL. Certificates are not
+// curlBlockdev is the protocol node for a media URL, with the configured
+// readahead and request timeout (see config.URLMedia). Certificates are not
 // verified, as a BMC's virtual media does not verify them.
-func curlBlockdev(url string) map[string]any {
-	node := map[string]any{"driver": urlScheme(url), "url": url}
+func (q *Hypervisor) curlBlockdev(url string) map[string]any {
+	media := q.settings.URLMedia
+	node := map[string]any{"driver": urlScheme(url), "url": url, "readahead": media.ReadaheadBytes(), "timeout": media.TimeoutSeconds}
 	if urlScheme(url) == "https" {
 		node["sslverify"] = false
 	}
@@ -348,7 +351,7 @@ func (q *Hypervisor) arguments(machine vm.VirtualMachine) []string {
 			"-device", diskDevice(disk, driveID, diskIndex)+bootIndex(boot.disk+diskIndex),
 		)
 	}
-	arguments = append(arguments, "-device", "virtio-scsi-pci,id=scsi0")
+	arguments = append(arguments, "-device", cdromController)
 	for cdromIndex, cdrom := range machine.CDROMs {
 		driveID := cdromDriveID(cdromIndex)
 		deviceID := cdromDeviceID(cdromIndex)
@@ -388,14 +391,29 @@ func (q *Hypervisor) arguments(machine vm.VirtualMachine) []string {
 	)
 }
 
+// cdromController is the virtio-scsi controller every CD-ROM attaches to.
+// It lets the guest queue one command per device at a time. QEMU's curl
+// block driver before upstream commit 6f7b0a23a6ea ("block/curl: fix
+// concurrent completion handling", in QEMU 10.1.5 and later releases, but
+// not in 10.2.1) handles only one finished transfer per wakeup, so when
+// two of a URL drive's reads complete together the other is never
+// reported and the guest hangs. With one command in flight there is never
+// a second transfer to lose. CD-ROMs read sequentially and the curl
+// readahead keeps them fast, so the limit costs little; disks are on
+// their own controllers and are unaffected.
+const cdromController = "virtio-scsi-pci,id=scsi0,cmd_per_lun=1"
+
 // cdromDrive is the -drive value for a CD-ROM's media: an ISO file, or a
-// URL streamed through QEMU's curl driver as read-only raw data. Commas in
-// a URL are doubled, QEMU's escape for option values.
+// URL streamed through QEMU's curl driver as read-only raw data with the
+// same readahead and timeout as curlBlockdev. Commas in a URL are doubled,
+// QEMU's escape for option values.
 func (q *Hypervisor) cdromDrive(cdrom vm.CDROM, driveID string) string {
 	if cdrom.URL == "" {
 		return "file=" + q.settings.ISOPath(cdrom.ISOName) + ",if=none,id=" + driveID + ",media=cdrom,readonly=on"
 	}
-	drive := "file.driver=" + urlScheme(cdrom.URL) + ",file.url=" + strings.ReplaceAll(cdrom.URL, ",", ",,")
+	media := q.settings.URLMedia
+	drive := "file.driver=" + urlScheme(cdrom.URL) + ",file.url=" + strings.ReplaceAll(cdrom.URL, ",", ",,") +
+		",file.readahead=" + strconv.Itoa(media.ReadaheadBytes()) + ",file.timeout=" + strconv.Itoa(media.TimeoutSeconds)
 	if urlScheme(cdrom.URL) == "https" {
 		drive += ",file.sslverify=off"
 	}

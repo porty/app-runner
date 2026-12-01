@@ -45,7 +45,7 @@ func TestQEMUArgumentsUseRequiredVirtualisationProfile(t *testing.T) {
 		"virtio-vga",
 		"file=" + settings.VMDiskPath("machine-id", "d0") + ",if=none,id=disk0,format=qcow2,cache=none",
 		"virtio-blk-pci,drive=disk0,id=diskdev0,bootindex=0",
-		"virtio-scsi-pci,id=scsi0",
+		"virtio-scsi-pci,id=scsi0,cmd_per_lun=1",
 		"scsi-cd,drive=install,bus=scsi0.0,id=cdromdev0,bootindex=1",
 		"user,id=net0",
 		"virtio-net-pci,netdev=net0,mac=52:54:00:11:22:33,id=nicdev0,bootindex=2",
@@ -469,8 +469,8 @@ func TestQEMUArgumentsStreamCDROMMediaFromURLs(t *testing.T) {
 		{ID: "c1", URL: "HTTPS://media.example/a,b.iso?x=1"},
 	}})
 	for _, expected := range []string{
-		"file.driver=http,file.url=http://10.0.0.5:8080/install.iso,format=raw,if=none,id=install,media=cdrom,readonly=on",
-		"file.driver=https,file.url=HTTPS://media.example/a,,b.iso?x=1,file.sslverify=off,format=raw,if=none,id=cdrom1,media=cdrom,readonly=on",
+		"file.driver=http,file.url=http://10.0.0.5:8080/install.iso,file.readahead=4194304,file.timeout=30,format=raw,if=none,id=install,media=cdrom,readonly=on",
+		"file.driver=https,file.url=HTTPS://media.example/a,,b.iso?x=1,file.readahead=4194304,file.timeout=30,file.sslverify=off,format=raw,if=none,id=cdrom1,media=cdrom,readonly=on",
 		"scsi-cd,drive=install,bus=scsi0.0,id=cdromdev0,bootindex=0",
 		"scsi-cd,drive=cdrom1,bus=scsi0.0,id=cdromdev1,bootindex=1",
 	} {
@@ -712,5 +712,43 @@ func TestQEMUIgnoresLegacyModeCDOverridesOnUEFIFirmware(t *testing.T) {
 		if indexes := bootIndexes(t, qemu.arguments(machine)); indexes[test.first] != 0 {
 			t.Errorf("%s: first boot device should be %q: %v", test.name, test.first, indexes)
 		}
+	}
+}
+
+// QEMU's curl driver stalls guest reads intermittently with its default
+// 256 KiB readahead, so URL media always carries an explicit readahead
+// and request timeout, both at launch and when inserted live.
+func TestURLMediaUsesConfiguredReadaheadAndTimeout(t *testing.T) {
+	settings := config.Default(t.TempDir())
+	settings.URLMedia = config.URLMedia{ReadaheadKiB: 8192, TimeoutSeconds: 45}
+	qemu := newTestHypervisor(settings)
+	drive := qemu.cdromDrive(vm.CDROM{URL: "http://media.example/a.iso"}, "install")
+	if !strings.Contains(drive, ",file.readahead=8388608,file.timeout=45,") {
+		t.Fatalf("launch drive lacks readahead and timeout: %q", drive)
+	}
+	node := qemu.curlBlockdev("https://media.example/a.iso")
+	if node["readahead"] != 8388608 || node["timeout"] != 45 || node["sslverify"] != false || node["driver"] != "https" {
+		t.Fatalf("live blockdev = %#v", node)
+	}
+	if defaults := config.Default("").URLMedia; defaults.ReadaheadBytes() != 4<<20 || defaults.TimeoutSeconds != 30 {
+		t.Fatalf("URL media defaults = %+v", defaults)
+	}
+}
+
+func TestQEMUAcceptsURLMediaTuningAtLaunchAndLive(t *testing.T) {
+	server := mediaServer(t)
+	settings := config.Default(t.TempDir())
+	drive := newTestHypervisor(settings).cdromDrive(vm.CDROM{URL: server.URL + "/boot.iso"}, "install")
+	hypervisor, machine := startQEMUWithCDROM(t, "-drive", drive, "-device", "scsi-cd,drive=install,bus=scsi0.0,id="+cdromDeviceID(0))
+	if _, file := insertedMedia(t, hypervisor, machine); !strings.Contains(file, "/boot.iso") {
+		t.Fatalf("launch media = %q", file)
+	}
+	if err := hypervisor.ChangeCDROMMedia(machine, "c0", vm.MediaSource{URL: server.URL + "/live.iso"}); err != nil {
+		t.Fatal(err)
+	}
+	// QEMU validates but does not report these weak curl options, so
+	// acceptance is what can be checked here.
+	if _, file := insertedMedia(t, hypervisor, machine); !strings.Contains(file, "/live.iso") {
+		t.Fatalf("live media = %q", file)
 	}
 }

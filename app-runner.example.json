@@ -9,6 +9,7 @@
   "xorriso_binary": "xorriso",
   "uefi_code_path": "/usr/share/edk2/x64/OVMF_CODE.4m.fd",
   "uefi_vars_path": "/usr/share/edk2/x64/OVMF_VARS.4m.fd",
+  "url_media": {"readahead_kib": 4096, "timeout_seconds": 30},
   "redfish": {
     "port": 443,
     "kcs_privilege": "Operator",
