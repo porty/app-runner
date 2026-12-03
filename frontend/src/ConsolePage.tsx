@@ -19,6 +19,9 @@ export default function ConsolePage() {
   const [vm, setVM] = useState<VirtualMachine | null>(null)
   const [connection, setConnection] = useState<'connecting' | 'connected' | 'disconnected'>('connecting')
   const [error, setError] = useState('')
+  // Kept apart from error so a failed status poll never replaces an
+  // operation error the user has not dismissed.
+  const [loadError, setLoadError] = useState('')
   const [starting, setStarting] = useState(false)
   const [powerMenuAnchor, setPowerMenuAnchor] = useState<HTMLElement | null>(null)
   const [powerBusy, setPowerBusy] = useState<'shutdown' | 'force-off' | 'reboot' | null>(null)
@@ -41,15 +44,18 @@ export default function ConsolePage() {
 
   useEffect(() => {
     void getVM(id).then(setVM).catch((requestError: unknown) => {
-      setError(requestError instanceof Error ? requestError.message : 'Unable to load the virtual machine')
+      setLoadError(requestError instanceof Error ? requestError.message : 'Unable to load the virtual machine')
     })
   }, [id])
 
   useEffect(() => {
     if (vm?.status !== 'VM_STATUS_STOPPING') return
     const timer = window.setInterval(() => {
-      void getVM(id).then(setVM).catch((requestError: unknown) => {
-        setError(requestError instanceof Error ? requestError.message : 'Unable to refresh the virtual machine status')
+      void getVM(id).then((current) => {
+        setVM(current)
+        setLoadError('')
+      }).catch((requestError: unknown) => {
+        setLoadError(requestError instanceof Error ? requestError.message : 'Unable to refresh the virtual machine status')
       })
     }, 1000)
     return () => window.clearInterval(timer)
@@ -159,12 +165,13 @@ export default function ConsolePage() {
     }
   }
 
-  if (error && !vm) return <Alert severity="error">{error}</Alert>
+  if ((error || loadError) && !vm) return <Alert severity="error">{error || loadError}</Alert>
   if (!vm) return <Box sx={{ display: 'grid', placeItems: 'center', minHeight: 320 }}><CircularProgress /></Box>
   if (vm.status === 'VM_STATUS_STOPPED') {
     return (
       <Stack spacing={2}>
         {error && <Alert severity="error" onClose={() => setError('')}>{error}</Alert>}
+        {loadError && <Alert severity="warning">{loadError}</Alert>}
         <Alert
           severity="info"
           action={
@@ -245,6 +252,7 @@ export default function ConsolePage() {
         </Stack>
       </Stack>
       {error && <Alert severity="error" onClose={() => setError('')} sx={{ mb: 2 }}>{error}</Alert>}
+      {loadError && <Alert severity="warning" sx={{ mb: 2 }}>{loadError}</Alert>}
       <Box
         key={consoleKind}
         ref={target}

@@ -1,18 +1,19 @@
 import { StrictMode, useMemo, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter } from 'react-router-dom'
-import { CssBaseline, ThemeProvider, createTheme } from '@mui/material'
+import { CssBaseline, ThemeProvider } from '@mui/material'
+import '@fontsource-variable/inter'
+import '@fontsource-variable/jetbrains-mono'
 
 import App from './App'
 import './index.css'
+import { buildTheme, type ColourMode } from './theme'
 import {
   defaultRefreshSpeed,
   isRefreshSpeed,
   refreshSpeedStorageKey,
   type RefreshSpeed,
 } from './refreshSettings'
-
-type ColourMode = 'light' | 'dark'
 
 function initialColourMode(): ColourMode {
   const savedMode = localStorage.getItem('app-runner-colour-mode')
@@ -30,36 +31,7 @@ function initialRefreshSpeed(): RefreshSpeed {
 function Root() {
   const [mode, setMode] = useState<ColourMode>(initialColourMode)
   const [refreshSpeed, setRefreshSpeed] = useState<RefreshSpeed>(initialRefreshSpeed)
-  const theme = useMemo(
-    () =>
-      createTheme({
-        palette: {
-          mode,
-          primary: { main: mode === 'dark' ? '#7dd3fc' : '#0369a1' },
-          secondary: { main: mode === 'dark' ? '#c4b5fd' : '#7c3aed' },
-          background: {
-            default: mode === 'dark' ? '#0b1120' : '#f5f7fb',
-            paper: mode === 'dark' ? '#111827' : '#ffffff',
-          },
-        },
-        shape: { borderRadius: 12 },
-        typography: {
-          fontFamily:
-            'Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
-          h4: { fontWeight: 750, letterSpacing: '-0.03em' },
-          h6: { fontWeight: 700 },
-          button: { textTransform: 'none', fontWeight: 650 },
-        },
-        components: {
-          MuiCard: {
-            styleOverrides: {
-              root: { backgroundImage: 'none' },
-            },
-          },
-        },
-      }),
-    [mode],
-  )
+  const theme = useMemo(() => buildTheme(mode), [mode])
 
   const toggleMode = () => {
     setMode((currentMode) => {

@@ -80,7 +80,11 @@ export default function CreateVirtualMachinePage() {
         const sourcePath = searchParams.get('source_path') ?? ''
         const requestedCloudImage = sourceRoot === 'iso' && /\.(?:img|qcow2)$/i.test(sourcePath)
         const requestedInstaller = sourceRoot === 'iso' && /\.iso$/i.test(sourcePath)
-        const useCloudImage = requestedCloudImage || (!requestedInstaller && loadedISOs.length === 0 && loadedDiskImages.length > 0)
+        // Launching from a cloud-init template implies a cloud image unless an
+        // installer was asked for explicitly.
+        const requestedTemplate = loadedTemplates.find((template) => template.name === searchParams.get('cloud_init_template'))
+        const useCloudImage = requestedCloudImage ||
+          (!requestedInstaller && loadedDiskImages.length > 0 && (Boolean(requestedTemplate) || loadedISOs.length === 0))
         const cloudImage = requestedCloudImage ? sourcePath : loadedDiskImages[0]?.name ?? ''
         const installer = requestedInstaller ? sourcePath : loadedISOs[0]?.name ?? ''
 
@@ -94,8 +98,10 @@ export default function CreateVirtualMachinePage() {
           disks: [useCloudImage && cloudImage ? { size_gib: 20, source_image: cloudImage } : { size_gib: 20 }],
           cdroms: !useCloudImage && installer ? [{ iso_name: installer }] : [],
           nics: [suggestedBridge ? { mode: 'NETWORK_MODE_BRIDGE', bridge_name: suggestedBridge } : { mode: 'NETWORK_MODE_NAT' }],
-          cloud_init_enabled: useCloudImage,
+          cloud_init_enabled: useCloudImage || Boolean(requestedTemplate),
+          cloud_init_user_data: requestedTemplate?.user_data ?? '',
         })
+        setSelectedCloudInitTemplate(requestedTemplate?.name ?? '')
       } catch (requestError) {
         setError(requestError instanceof Error ? requestError.message : 'Unable to load virtual machine creation options')
       } finally {
